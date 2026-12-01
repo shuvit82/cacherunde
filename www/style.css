@@ -268,3 +268,14 @@ button{min-height:42px}
 .offline-map-progress{display:flex;align-items:center;gap:8px;margin:6px 0}
 .offline-map-progress .bar{flex:1;height:8px;border-radius:4px;background:rgba(0,0,0,.1);overflow:hidden}
 .offline-map-progress .bar span{display:block;height:100%;width:0;background:#2e7d32;transition:width .3s}
+
+/* Cache-Symbole (0.24.0) */
+.cr-cache-icon{background:none;border:none}
+.cr-cache-icon svg{filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.35));display:block}
+.cr-cache-icon.is-found{opacity:.8}
+.cr-legend{background:#fff;padding:0;border-radius:10px;max-width:260px}
+.cr-legend-toggle{border:0;background:#fff;color:#174c35;font-weight:700;padding:6px 10px;border-radius:10px;cursor:pointer}
+.cr-legend-body{padding:6px 10px 10px;max-height:46vh;overflow:auto}
+.cr-legend-grid{display:grid;grid-template-columns:1fr;gap:4px}
+.cr-legend-row{display:flex;align-items:center;gap:8px;font-size:12.5px;white-space:nowrap}
+.cr-legend-row svg{flex:none}

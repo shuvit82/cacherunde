@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.23.2";
+const APP_VERSION="0.24.0";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -1908,6 +1908,18 @@ function initMap(){
   state.layers.caches.addTo(state.map);
   state.layers.route.addTo(state.map);
   try{window.CR_OFFLINE_MAP?.attach(state.map,osm);}catch(e){console.warn("Offline-Karte:",e);}
+  try{
+    const Legend=L.Control.extend({options:{position:"bottomleft"},onAdd(){
+      const box=L.DomUtil.create("div","cr-legend leaflet-bar");
+      box.innerHTML='<button type="button" class="cr-legend-toggle" title="Legende">Legende</button><div class="cr-legend-body hidden"></div>';
+      const body=box.querySelector(".cr-legend-body");
+      body.innerHTML=window.CR_ICONS.legendHtml();
+      box.querySelector(".cr-legend-toggle").onclick=e=>{e.preventDefault();body.classList.toggle("hidden");};
+      L.DomEvent.disableClickPropagation(box);L.DomEvent.disableScrollPropagation(box);
+      return box;
+    }});
+    new Legend().addTo(state.map);
+  }catch(e){console.warn("Legende:",e);}
 }
 
 
@@ -2157,43 +2169,18 @@ function refreshCacheLayer(){
   state.caches.forEach(c=>{
     const health=cacheHealth(c);
     const selected=state.mapPlanner.active && state.mapPlanner.selectedIds.has(c.id);
-    const color=selected
-      ? "#17603f"
-      : health.warn
-        ? "#b42318"
-        : c.found
-          ? "#87968f"
-          : c.type==="Lab"
-            ? "#d97706"
-          : c.type==="Mystery"
-            ? "#7c3aed"
-            : c.type==="Multi"
-              ? "#2563eb"
-              : "#16a34a";
-
-    const marker=L.circleMarker([c.lat,c.lon],{
-      radius:selected?10:(health.warn?8:6),
-      color,
-      fillColor:color,
-      fillOpacity:selected?1:.85,
-      weight:selected?4:(health.warn?3:2)
+    const marker=L.marker([c.lat,c.lon],{
+      icon:window.CR_ICONS.icon(c,{found:!!c.found,solved:!!c.corrected,warn:!!health.warn,selected,planner:state.mapPlanner.active&&!selected}),
+      zIndexOffset:selected?600:(health.warn?300:(c.found?-200:0)),
+      keyboard:false
     });
 
     if(state.mapPlanner.active){
       marker.on("click",()=>{
         toggleMapPlannerCache(c.id);
       });
-      marker.bindTooltip(selected?"✓":"+",{
-        permanent:true,
-        direction:"center",
-        className:selected?"map-plan-selected-tooltip":"cache-warning-tooltip",
-        offset:[0,0]
-      });
     }else{
       marker.bindPopup(cachePopupHtml(c));
-      if(health.warn){
-        marker.bindTooltip("!",{permanent:true,direction:"center",className:"cache-warning-tooltip",offset:[0,0]});
-      }
     }
     marker.addTo(state.layers.caches);
   });
