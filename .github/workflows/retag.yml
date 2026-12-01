@@ -1,0 +1,15 @@
+name: Release-Tags nachziehen (einmalig)
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  retag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          git tag -f android-latest f8aa1b3aebd028c57d06937cbc750ad18faa6e43
+          git tag -f maps f3a11985ae771115dc63e7d448746c902dc9118e
+          git push -f origin refs/tags/android-latest refs/tags/maps
