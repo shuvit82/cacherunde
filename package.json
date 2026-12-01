@@ -8,17 +8,17 @@
     "android:build": "cd android && ./gradlew assembleRelease"
   },
   "dependencies": {
-    "@capacitor/android": "latest",
-    "@capacitor/app-launcher": "latest",
-    "@capacitor/core": "latest",
-    "@capacitor/file-transfer": "latest",
-    "@capacitor/filesystem": "latest",
-    "@capacitor/share": "latest",
-    "@capgo/capacitor-inappbrowser": "latest",
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/app-launcher": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/file-transfer": "^2.0.0",
+    "@capacitor/filesystem": "^8.0.0",
+    "@capacitor/share": "^8.0.0",
+    "@capgo/capacitor-inappbrowser": "^8.0.0",
     "leaflet": "1.9.4",
     "protomaps-leaflet": "5.1.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "latest"
+    "@capacitor/cli": "^8.0.0"
   }
 }

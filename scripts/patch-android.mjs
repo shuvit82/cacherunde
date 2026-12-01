@@ -245,6 +245,11 @@ const mainActivity = path.join(javaDir, "MainActivity.java");
 edit(mainActivity, j => {
   if (j.includes("FileRangePlugin")) return j;
   if (!j.includes("import android.os.Bundle;")) j = j.replace(/(package [^;]+;)/, "$1\n\nimport android.os.Bundle;");
+  // Neuere Vorlage (Capacitor 9+): onCreate existiert schon → Plugins vor super.onCreate registrieren
+  if (/super\.onCreate\(savedInstanceState\);/.test(j)) {
+    return j.replace(/(\n(\s*)super\.onCreate\(savedInstanceState\);)/,
+      "\n$2registerPlugin(FileRangePlugin.class);\n$2registerPlugin(KeepAlivePlugin.class);$1");
+  }
   return j.replace(/public class MainActivity extends BridgeActivity\s*\{\s*\}/,
 `public class MainActivity extends BridgeActivity {
     @Override
