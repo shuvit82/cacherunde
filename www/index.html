@@ -33,7 +33,7 @@
   <div id="progressText" class="progress-text">Bereit.</div>
 </div>
 <div style="background:#fff3cd;color:#664d03;border-bottom:1px solid #ffecb5;padding:8px 18px;text-align:center;font-weight:800">
-  TESTBUILD 0.22.3 · Hintergrund-Berechnung, Benachrichtigung</div>
+  TESTBUILD 0.23.0 · Adventure Labs über Lab2Gpx</div>
 
   <div id="toast" class="toast hidden"></div>
 
@@ -136,6 +136,7 @@
               </select>
             </label>
             <label class="toggle-row" style="margin:2px 0 6px"><input id="gcOnlySolved" type="checkbox" checked/> Nur gelöste Mysterys laden</label>
+            <label class="toggle-row" style="margin:2px 0 6px"><input id="gcWithLabs" type="checkbox" checked/> Adventure Labs mitladen (über Lab2Gpx, nur offene)</label>
             <div id="gcCenterLabel" class="muted" style="font-size:12px;margin:2px 0 6px"></div>
           </div>
           <button id="gcLoadCaches" class="primary hidden">Caches von geocaching.com laden</button>
@@ -147,7 +148,7 @@
         <p class="muted">In der App lädt „Caches von geocaching.com laden“ alle noch nicht gefundenen Caches um den Ausgangspunkt im gewählten Suchradius – inklusive deiner korrigierten Mystery-Koordinaten. Die Liste bleibt auf dem Gerät gespeichert und ist unterwegs auch offline verfügbar.</p>
         <div class="stats-source-box">
           <strong>Adventure Lab</strong>
-          <p class="muted">Lab-Stationen sind auf geocaching.com nicht abrufbar. Setze sie hier von Hand – sie werden dann wie Caches in die Runde eingeplant. Geloggt wird in der Adventure-Lab-App.</p>
+          <p class="muted">Offene Adventure Labs lädt die App beim Laden der Caches über Lab2Gpx mit. Bei linearen Adventures nur die erste Station. Fehlt etwas, kannst du Stationen hier von Hand setzen. Geloggt wird in der Adventure-Lab-App.</p>
           <div class="data-actions">
             <button id="labAddMapData" class="ghost">Auf der Karte setzen</button>
             <button id="labAddCoords" class="ghost">Per Koordinaten</button>

@@ -377,5 +377,72 @@
     return {...out,matched:true,cached:false,sourceMethod:"RankingList.pl",debug:debug.join(" | ")||undefined};
   }
 
-  window.CR_NATIVE={gcLogin,gcStats,gcSearch,gcProfileName,gcUploadDrafts,gcOpenPage,cacherstats};
+  /* ---------- Adventure Labs über Lab2Gpx (api.lab2gpx.gcutils.de) ----------
+     Lab2Gpx fragt die Lab-Schnittstelle von Geocaching HQ mit eigenem Schlüssel ab und liefert GPX.
+     Schonend: eine Anfrage pro Suche, Ergebnis 6 Stunden zwischengespeichert. */
+  const LAB_CACHE_KEY="cacherunde-lab2gpx-cache";
+  function labCacheGet(key){
+    try{const c=JSON.parse(localStorage.getItem(LAB_CACHE_KEY)||"{}");const e=c[key];
+      if(e&&Date.now()-e.at<6*3600*1000)return e.labs;}catch(e){}
+    return null;
+  }
+  function labCachePut(key,labs){
+    try{const c=JSON.parse(localStorage.getItem(LAB_CACHE_KEY)||"{}");c[key]={at:Date.now(),labs};
+      for(const k of Object.keys(c))if(Date.now()-c[k].at>6*3600*1000)delete c[k];
+      localStorage.setItem(LAB_CACHE_KEY,JSON.stringify(c));}catch(e){}
+  }
+  function parseLabGpx(xml){
+    const doc=new DOMParser().parseFromString(xml,"application/xml");
+    if(doc.querySelector("parsererror"))throw new Error("Lab2Gpx-Antwort ist kein gültiges GPX.");
+    const out=[];
+    for(const w of doc.getElementsByTagName("wpt")){
+      const t=tag=>{const el=w.getElementsByTagNameNS("*",tag)[0];return el?el.textContent.trim():"";};
+      const sym=t("sym");
+      if(/found/i.test(sym))continue;
+      const code=t("name");
+      const full=t("name")&&w.getElementsByTagNameNS("http://www.groundspeak.com/cache/1/0/1","name")[0]?.textContent.trim()||"";
+      // Titel "Adventure : S3 Station"
+      const m=/^(?:\[L\]\s*)?(.*?)\s*:\s*S(\d+)\s*(.*)$/.exec(full)||[];
+      out.push({
+        id:code,code,
+        name:(m[3]||t("desc")||full||code).trim(),
+        adventure:(m[1]||t("urlname").replace(/^S\d+\s*/,"")||"").trim(),
+        stage:m[2]?+m[2]:null,
+        linear:/^\[L\]/.test(full),
+        lat:+w.getAttribute("lat"),lon:+w.getAttribute("lon"),
+        url:t("url"),owner:w.getElementsByTagNameNS("http://www.groundspeak.com/cache/1/0/1","owner")[0]?.textContent.trim()||""
+      });
+    }
+    return out.filter(l=>Number.isFinite(l.lat)&&Number.isFinite(l.lon));
+  }
+  async function lab2gpx(q){
+    const lat=+q.get("lat"),lon=+q.get("lon"),radius=Math.min(50,Math.max(0.5,+q.get("radius")||10));
+    const guid=(q.get("guid")||"").trim()||null;
+    const key=`${lat.toFixed(3)},${lon.toFixed(3)},${radius},${guid||"-"}`;
+    if(q.get("force")!=="1"){const hit=labCacheGet(key);if(hit)return {labs:hit,cached:true};}
+    const settings={
+      version:1,locale:"de",radius,coordinates:{lat,lon},limit:300,
+      cacheType:"Lab Cache",linear:"first",prefix:"LC",stageSeparator:true,customCodeTemplate:null,
+      userGuid:guid,completionStatuses:guid?["1","2"]:["0","1","2"],
+      includeQuestion:false,includeWaypointDescription:false,includeCacheDescription:false,
+      excludeOwner:null,excludeNames:null,excludeUuids:null,
+      quirksL4Ctype:false,quirksBomForCsv:false,outputFormat:"gpx"
+    };
+    const r=await fetch("https://api.lab2gpx.gcutils.de/download",{method:"POST",
+      headers:{"Content-Type":"application/json","Accept":"application/gpx+xml, application/json",
+        "User-Agent":"CacheRunde (Android-App; private Nutzung; +https://github.com/shuvit82/cacherunde)"},
+      body:JSON.stringify(settings)});
+    const txt=await r.text();
+    if(/^\s*\{/.test(txt)){
+      let msg=`Lab2Gpx: HTTP ${r.status}`;
+      try{const j=JSON.parse(txt);msg=`Lab2Gpx: ${j.error||j.message||msg}${j.errors?" "+JSON.stringify(j.errors):""}`;}catch(e){}
+      throw new Error(msg);
+    }
+    if(!r.ok)throw new Error(`Lab2Gpx: HTTP ${r.status}`);
+    const labs=parseLabGpx(txt);
+    labCachePut(key,labs);
+    return {labs,cached:false};
+  }
+
+  window.CR_NATIVE={gcLogin,gcStats,gcSearch,gcProfileName,gcUploadDrafts,gcOpenPage,cacherstats,lab2gpx};
 })();

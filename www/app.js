@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.22.3";
+const APP_VERSION="0.23.0";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -3396,7 +3396,7 @@ function cachePopupHtml(cache,index=null){
   return `<div class="cache-detail-card">
     <strong>${index!=null?`${index+1}. `:""}${escapeHtml(cache.name)}</strong><br>
     ${cache.type==="Lab"
-      ? `Adventure-Lab-Station${cache.adventure?` · ${escapeHtml(cache.adventure)}`:""}<br><span class="muted">Loggen in der Adventure-Lab-App</span><br>`
+      ? `Adventure-Lab-Station${cache.stage?` ${cache.stage}`:""}${cache.adventure?` · ${escapeHtml(cache.adventure)}`:""}${cache.linear?" · linear":""}<br><span class="muted">${cache.source==="lab2gpx"?"Von Lab2Gpx · ":""}Loggen in der Adventure-Lab-App</span><br>`
       : `${escapeHtml(cache.id)} · ${escapeHtml(cache.type)}<br>D ${cache.difficulty??"—"} · T ${cache.terrain??"—"}<br>`}
     ${cache.corrected?correctedInfoHtml(cache):""}
     ${warning}
@@ -4453,8 +4453,16 @@ async function loadCachesFromGeocachingInner(){
     const status=nearestN
       ? `${caches.length} nächste Caches von geocaching.com · bis ${farthestKm.toFixed(1)} km`
       : `${caches.length} Caches von geocaching.com · ${radius} km`;
-    applyLoadedCaches(caches,status);
-    finishProgress(`${caches.length} Caches geladen.`);
+    let labInfo="";
+    if($("#gcWithLabs")?.checked!==false){
+      setProgress(92,"Lade Adventure Labs (Lab2Gpx) …","geocaching.com");
+      try{
+        const lr=await loadAdventureLabs(center,nearestN?Math.max(usedRadius,farthestKm):radius);
+        labInfo=lr.ok?` · ${lr.count} Lab-Stationen (${lr.adventures} Adventures)`:` · Labs: ${lr.message}`;
+      }catch(e){labInfo=` · Labs nicht geladen (${e.message||e})`;}
+    }
+    applyLoadedCaches(caches,status+labInfo);
+    finishProgress(`${caches.length} Caches geladen${labInfo}.`);
     showToast(
       (onlySolved
         ? `${caches.length} Caches geladen (ohne gefundene, deaktivierte, Events und ungelöste Mysterys), davon ${solved} gelöste Mysterys.`
@@ -4549,8 +4557,44 @@ function saveLabStations(list){
   try{localStorage.setItem(LAB_KEY,JSON.stringify(list));}catch(e){}
   updateLabStatus();
 }
+const ONLINE_LABS_KEY="cacherunde-online-labs";
+function loadOnlineLabs(){
+  try{return JSON.parse(localStorage.getItem(ONLINE_LABS_KEY)||"[]");}catch(e){return [];}
+}
+function labsDone(){
+  try{return new Set(JSON.parse(localStorage.getItem("cacherunde-labs-done")||"[]"));}catch(e){return new Set();}
+}
+function setLabDone(id,on){
+  const d=labsDone(); on?d.add(id):d.delete(id);
+  try{localStorage.setItem("cacherunde-labs-done",JSON.stringify([...d]));}catch(e){}
+}
+function saveOnlineLabs(list){
+  try{localStorage.setItem(ONLINE_LABS_KEY,JSON.stringify(list||[]));}catch(e){}
+}
+function labToCache(l){
+  return {id:l.id,name:l.name||l.id,adventure:l.adventure||"",stage:l.stage,linear:!!l.linear,
+    lat:+l.lat,lon:+l.lon,type:"Lab",rawCacheType:"Lab Cache",url:l.url||"",owner:l.owner||"",
+    found:false,corrected:false,logs:[],ele:null,difficulty:null,terrain:null,source:"lab2gpx"};
+}
 function mergeLabStations(list){
-  return [...(list||[]).filter(c=>c.type!=="Lab"),...loadLabStations()];
+  const manual=loadLabStations();
+  const done=labsDone();
+  const online=loadOnlineLabs().map(l=>({...l,found:done.has(l.id)}))
+    // eine von Hand eingetragene Station an fast gleicher Stelle hat Vorrang
+    .filter(l=>!manual.some(m=>Math.abs(m.lat-l.lat)<0.0003&&Math.abs(m.lon-l.lon)<0.0003));
+  return [...(list||[]).filter(c=>c.type!=="Lab"),...manual,...online];
+}
+/* Adventure Labs im Suchgebiet über Lab2Gpx laden (nur App). Fehler sind nicht schlimm:
+   die normalen Caches bleiben, es gibt nur einen Hinweis. */
+async function loadAdventureLabs(center,radiusKm,force=false){
+  if(!window.CR_API?.isNative?.())return {ok:false,message:"nur in der App"};
+  const guid=(/[?&]guid=([0-9a-f-]{36})/i.exec(state.profile?.profileUrl||"")||[])[1]||"";
+  const url=`/api/labs?lat=${center.lat}&lon=${center.lon}&radius=${Math.ceil(radiusKm)}&guid=${guid}${force?"&force=1":""}`;
+  const d=await (await fetch(url,{cache:"no-store"})).json();
+  if(!d.ok)return d;
+  const labs=(d.labs||[]).map(labToCache).filter(c=>haversine(center,c)<=radiusKm*1.05+0.3);
+  saveOnlineLabs(labs);
+  return {ok:true,count:labs.length,cached:d.cached,adventures:new Set(labs.map(l=>l.adventure)).size};
 }
 function syncLabsIntoCaches(){
   state.caches=mergeLabStations(state.caches);
@@ -4636,7 +4680,16 @@ function addLabByCoordinates(){
 function removeLabStation(id){
   const labs=loadLabStations();
   const st=labs.find(l=>l.id===id);
-  if(!st||!confirm(`Lab-Station „${st.name}“ löschen?`))return;
+  if(!st){
+    const on=loadOnlineLabs().find(l=>l.id===id);
+    if(!on||!confirm(`Lab-Station „${on.name}“ ausblenden? Sie kommt beim nächsten Laden wieder.`))return;
+    saveOnlineLabs(loadOnlineLabs().filter(l=>l.id!==id));
+    state.caches=state.caches.filter(c=>c.id!==id);
+    try{state.map?.closePopup();}catch(e){}
+    refreshCacheLayer();
+    return;
+  }
+  if(!confirm(`Lab-Station „${st.name}“ löschen?`))return;
   saveLabStations(labs.filter(l=>l.id!==id));
   state.caches=state.caches.filter(c=>c.id!==id);
   try{state.map?.closePopup();}catch(e){}
@@ -4655,7 +4708,15 @@ function clearLabStations(){
 function markLabFound(id){
   const labs=loadLabStations();
   const st=labs.find(l=>l.id===id);
-  if(!st)return;
+  if(!st){
+    const c=state.caches.find(x=>x.id===id);
+    if(!c)return;
+    c.found=!c.found;setLabDone(id,c.found);
+    if(c.found)markCacheCompleted(id);
+    try{state.map?.closePopup();}catch(e){}
+    refreshCacheLayer();
+    return;
+  }
   st.found=!st.found;
   saveLabStations(labs);
   const c=state.caches.find(x=>x.id===id);
@@ -4692,13 +4753,19 @@ async function openAdventureLabApp(){
 function labPopupActions(cache){
   const safeId=String(cache.id).replace(/'/g,"\\'");
   return `<div class="cache-detail-actions">
-      <button onclick="window.cacheRundeOpenLabApp()">In Adventure Lab öffnen</button>
+      <button onclick="window.cacheRundeOpenLabApp('${String(cache.url||"").replace(/'/g,"%27")}')">In Adventure Lab öffnen</button>
       <button onclick="window.cacheRundeLabFound('${safeId}')">${cache.found?"Gefunden ✓ (zurücksetzen)":"Als gefunden markieren"}</button>
       <button onclick="window.cacheRundeRemoveLab('${safeId}')">Station löschen</button>
     </div>`;
 }
 
-window.cacheRundeOpenLabApp=()=>openAdventureLabApp();
+window.cacheRundeOpenLabApp=url=>{
+  if(url&&/^https:\/\//.test(url)){
+    if(window.CR_NATIVE?.gcOpenPage)window.CR_NATIVE.gcOpenPage(url);else window.open(url,"_blank");
+    return;
+  }
+  openAdventureLabApp();
+};
 window.cacheRundeLabFound=id=>markLabFound(id);
 window.cacheRundeRemoveLab=id=>removeLabStation(id);
 

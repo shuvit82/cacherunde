@@ -11,7 +11,7 @@
 (function(){
   "use strict";
 
-  const VERSION="0.22.3";
+  const VERSION="0.23.0";
   const TILE_CACHE="cacherunde-tiles";
   const nativeFetch=window.fetch.bind(window);
 
@@ -549,6 +549,14 @@
         catch(e){return json({ok:false,message:e.message||String(e)},502);}
       }
       return json({ok:false,message:"Die Cache-Suche über geocaching.com geht nur in der Android-App. Im Browser: Pocket Query als GPX importieren."});
+    },
+
+    async "/api/labs"(q){
+      if(native()&&native().lab2gpx){
+        try{return json({ok:true,...await native().lab2gpx(q)});}
+        catch(e){return json({ok:false,message:e.message||String(e)});}
+      }
+      return json({ok:false,message:notInBrowser("Das Laden von Adventure Labs")});
     },
 
     async "/api/cacherstats"(q){
