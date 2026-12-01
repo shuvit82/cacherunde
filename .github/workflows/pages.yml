@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Kartenbibliotheken in die Web-Version kopieren
         run: |
           npm install --no-save --no-audit --no-fund --ignore-scripts leaflet@1.9.4 protomaps-leaflet@5.1.0
