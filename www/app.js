@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.23.1";
+const APP_VERSION="0.23.2";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -709,7 +709,7 @@ const bgTask={active:false,title:"",lastText:"",lastSent:0,started:0,watchdog:nu
 function bgWatch(){
   // Sicherheitsnetz: kommt 4 Minuten lang kein Fortschritt mehr, Dienst still beenden
   clearTimeout(bgTask.watchdog);
-  bgTask.watchdog=setTimeout(()=>{if(bgTask.active){bgTask.active=false;keepAlive()?.stop().catch(()=>{});}},240000);
+  bgTask.watchdog=setTimeout(()=>{if(bgTask.active){bgTask.active=false;clearTimeout(bgTask.startTimer);if(bgTask.serviceOn){bgTask.serviceOn=false;keepAlive()?.stop().catch(()=>{});}}},240000);
 }
 function keepAlive(){return window.CR_API?.isNative?.()?capPlugin("KeepAlive"):null;}
 function bgUpdate(title,text){
@@ -717,12 +717,19 @@ function bgUpdate(title,text){
   const label=`${title}: ${text||""}`.slice(0,140);
   bgWatch();
   if(!bgTask.active){
-    bgTask.active=true;bgTask.title=title;bgTask.started=Date.now();
-    try{if(!localStorage.getItem("cacherunde-notify-asked")){localStorage.setItem("cacherunde-notify-asked","1");k.requestNotify().catch(()=>{});}}catch(e){}
-    k.start({text:label}).catch(()=>{});
-    bgTask.lastText=label;bgTask.lastSent=Date.now();
+    // Aufgabe beginnt: Dienst erst nach 4 Sekunden starten – kurze Vorgänge brauchen ihn nicht
+    bgTask.active=true;bgTask.title=title;bgTask.started=Date.now();bgTask.serviceOn=false;
+    bgTask.lastText=label;
+    clearTimeout(bgTask.startTimer);
+    bgTask.startTimer=setTimeout(()=>{
+      if(!bgTask.active)return;
+      try{if(!localStorage.getItem("cacherunde-notify-asked")){localStorage.setItem("cacherunde-notify-asked","1");k.requestNotify().catch(()=>{});}}catch(e){}
+      bgTask.serviceOn=true;bgTask.lastSent=Date.now();
+      k.start({text:bgTask.lastText}).catch(()=>{});
+    },4000);
     return;
   }
+  if(!bgTask.serviceOn){bgTask.lastText=label;return;}
   if(label!==bgTask.lastText&&Date.now()-bgTask.lastSent>1500){
     bgTask.lastText=label;bgTask.lastSent=Date.now();
     k.start({text:label}).catch(()=>{});
@@ -730,8 +737,8 @@ function bgUpdate(title,text){
 }
 function bgEnd(ok,text){
   const k=keepAlive(); if(!k||!bgTask.active)return;
-  bgTask.active=false;clearTimeout(bgTask.watchdog);
-  k.stop().catch(()=>{});
+  bgTask.active=false;clearTimeout(bgTask.watchdog);clearTimeout(bgTask.startTimer);
+  if(bgTask.serviceOn){bgTask.serviceOn=false;k.stop().catch(()=>{});}
   // Nur melden, wenn die App nicht im Vordergrund ist und es länger als ein paar Sekunden dauerte
   if(document.visibilityState!=="visible"&&Date.now()-bgTask.started>5000){
     const title=ok?(bgTask.title==="Echtroute"?"Route fertig":`${bgTask.title} fertig`):`${bgTask.title}: Fehler`;

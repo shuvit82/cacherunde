@@ -134,6 +134,10 @@ public class RoutingService extends Service {
     static final String CHANNEL_RUN = "routing_run";
     static final String CHANNEL_DONE = "routing_done";
     static final int ID_RUN = 4711;
+    // Android beendet die App, wenn ein per startForegroundService gestarteter Dienst gestoppt wird,
+    // bevor er startForeground aufgerufen hat. Deshalb: Stopp nur vormerken, bis er wirklich läuft.
+    static volatile boolean foreground = false;
+    static volatile boolean stopRequested = false;
 
     static void channels(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
@@ -164,9 +168,32 @@ public class RoutingService extends Service {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build();
-        if (Build.VERSION.SDK_INT >= 29) startForeground(ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        else startForeground(ID_RUN, n);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            else startForeground(ID_RUN, n);
+            foreground = true;
+        } catch (Exception e) {
+            foreground = false;
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (stopRequested) {
+            stopRequested = false;
+            finish();
+        }
         return START_NOT_STICKY;
+    }
+
+    private void finish() {
+        foreground = false;
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true);
+        stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        foreground = false;
+        super.onDestroy();
     }
 
     @Override
@@ -212,6 +239,7 @@ public class KeepAlivePlugin extends Plugin {
     public void start(PluginCall call) {
         try {
             Context c = getContext();
+            RoutingService.stopRequested = false;
             Intent i = new Intent(c, RoutingService.class);
             i.putExtra("text", call.getString("text", "Route wird berechnet …"));
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
@@ -221,7 +249,11 @@ public class KeepAlivePlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
-        try { getContext().stopService(new Intent(getContext(), RoutingService.class)); } catch (Exception e) {}
+        if (RoutingService.foreground) {
+            try { getContext().stopService(new Intent(getContext(), RoutingService.class)); } catch (Exception e) {}
+        } else {
+            RoutingService.stopRequested = true; // Dienst beendet sich selbst, sobald er läuft
+        }
         call.resolve();
     }
 
