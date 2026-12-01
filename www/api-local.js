@@ -11,7 +11,7 @@
 (function(){
   "use strict";
 
-  const VERSION="0.23.0";
+  const VERSION="0.23.1";
   const TILE_CACHE="cacherunde-tiles";
   const nativeFetch=window.fetch.bind(window);
 
@@ -527,6 +527,11 @@
     async "/api/gc-login"(q){
       if(native()&&native().gcLogin)return json(await native().gcLogin(q.get("url")));
       return json({ok:false,message:"Die Anmeldung bei geocaching.com ist nur in der Android-App verfügbar."});
+    },
+
+    async "/api/gc-whoami"(q){
+      if(native()&&native().gcWhoAmI)return json(await native().gcWhoAmI());
+      return json({ok:false,message:notInBrowser("Das Erkennen des eigenen Profils")});
     },
 
     async "/api/geocaching-profile-public"(q){

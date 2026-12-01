@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.23.0";
+const APP_VERSION="0.23.1";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -18,7 +18,7 @@ const DEFAULT_APP_SETTINGS={
 const state = {
   caches: [],
   gpxImportStats:{waypoints:0,caches:0,ignoredWaypoints:0},
-  profile: {gcUsername:"",csUsername:"",profileUrl:"https://www.geocaching.com/p/default.aspx?guid="},
+  profile: {gcUsername:"",csUsername:"",profileUrl:""},
   pendingLogs:[],
   savedTours:[],
   activeTour:null,
@@ -4209,13 +4209,33 @@ function loadProfile(){
     state.profile={
       gcUsername:p.gcUsername||"",
       csUsername:p.csUsername||p.gcUsername||"",
-      profileUrl:p.profileUrl||"https://www.geocaching.com/p/default.aspx?guid="
+      profileUrl:p.profileUrl||""
     };
     $("#gcUsername").value=state.profile.gcUsername;
     $("#csUsername").value=state.profile.csUsername;
     $("#gcProfileUrl").value=state.profile.profileUrl;
     $("#accountStatus").textContent=state.profile.gcUsername?`Profil: ${state.profile.gcUsername}`:"Noch kein persönliches Profil gespeichert.";
   }catch(e){}
+}
+
+/* Fehlt das Profil, liest die App Name und Profil-ID aus der Anmeldung bei geocaching.com
+   (keine persönlichen Voreinstellungen mehr im öffentlichen Code). */
+async function ensureProfile(force=false){
+  if(!window.CR_API?.isNative?.())return false;
+  if(!force&&state.profile.gcUsername&&state.profile.profileUrl)return true;
+  try{
+    const d=await (await fetch("/api/gc-whoami",{cache:"no-store"})).json();
+    if(!d.ok||!d.username)return false;
+    state.profile.gcUsername=state.profile.gcUsername||d.username;
+    state.profile.csUsername=state.profile.csUsername||d.username;
+    if(d.publicGuid&&!state.profile.profileUrl)state.profile.profileUrl=`https://www.geocaching.com/p/default.aspx?guid=${d.publicGuid}`;
+    try{localStorage.setItem("cacherunde-profile",JSON.stringify(state.profile));}catch(e){}
+    if($("#gcUsername"))$("#gcUsername").value=state.profile.gcUsername;
+    if($("#csUsername"))$("#csUsername").value=state.profile.csUsername;
+    if($("#gcProfileUrl"))$("#gcProfileUrl").value=state.profile.profileUrl;
+    if($("#accountStatus"))$("#accountStatus").textContent=`Profil: ${state.profile.gcUsername} (aus der Anmeldung erkannt)`;
+    return true;
+  }catch(e){return false;}
 }
 
 function saveProfile(){
@@ -4260,7 +4280,7 @@ async function fetchGcStats(profileUrl,force=false){
 }
 
 async function gcLogin(){
-  const url=state.profile.profileUrl||$("#gcProfileUrl")?.value?.trim()||"";
+  const url=state.profile.profileUrl||$("#gcProfileUrl")?.value?.trim()||"https://www.geocaching.com/play/search";
   try{
     const res=await fetch(`/api/gc-login?url=${encodeURIComponent(url)}`,{cache:"no-store"});
     const d=await res.json();
@@ -4291,6 +4311,7 @@ async function refreshPersonalStats(force=false){
     if(src)src.textContent="Die Statistik kommt direkt von geocaching.com und Cacherstats – das geht nur in der Android-App.";
     return;
   }
+  await ensureProfile();
   setProgress(15,"Rufe Statistik von geocaching.com ab …","Meine Statistik");
   if(src)src.textContent="Lade Statistik …";
   const gc=await fetchGcStats(state.profile.profileUrl,force);
@@ -5112,10 +5133,12 @@ bindOptional("#labAddMapData","click",startLabPick);
 bindOptional("#labAddCoords","click",addLabByCoordinates);
 bindOptional("#labClear","click",clearLabStations);
 bindOptional("#labOpenApp","click",openAdventureLabApp);
-window.addEventListener("cr-gc-login-closed",()=>{
+window.addEventListener("cr-gc-login-closed",async()=>{
   showToast("Anmeldefenster geschlossen. Lade Statistik neu …","success",3000);
+  await ensureProfile();
   try{testYearStats();}catch(e){}
 });
+setTimeout(()=>{ensureProfile().catch(()=>{});},1500);
 setTimeout(()=>{try{initGcSearchUi();}catch(e){console.warn(e);}},300);
 if(!(window.CR_API&&window.CR_API.isNative())){$("#gcLoginBtn")?.classList.add("hidden");}
 

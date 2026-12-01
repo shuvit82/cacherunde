@@ -238,6 +238,17 @@
     return {ok:true,user,isBasic,total,pages,truncated:total!=null&&results.length<total,results:results.slice(0,max)};
   }
 
+  // Eigenes Profil aus der angemeldeten Sitzung lesen (Name, Profil-GUID, Funde)
+  async function gcWhoAmI(){
+    try{
+      const {status,html}=await getHtml(`${GC}/play/search`);
+      const m=/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+      const u=m?JSON.parse(m[1])?.props?.pageProps?.gcUser:null;
+      if(!u||!u.username)return {ok:false,loggedIn:false,message:`Nicht bei geocaching.com angemeldet (HTTP ${status}).`};
+      return {ok:true,loggedIn:true,username:u.username,publicGuid:u.publicGuid||null,findCount:u.findCount??null,isPremium:!!u.isPremium};
+    }catch(e){return {ok:false,message:e.message||String(e)};}
+  }
+
   async function gcProfileName(profileUrl){
     try{
       const {html}=await getHtml(String(profileUrl||"").replace(/#.*$/,""));
@@ -444,5 +455,5 @@
     return {labs,cached:false};
   }
 
-  window.CR_NATIVE={gcLogin,gcStats,gcSearch,gcProfileName,gcUploadDrafts,gcOpenPage,cacherstats,lab2gpx};
+  window.CR_NATIVE={gcLogin,gcWhoAmI,gcStats,gcSearch,gcProfileName,gcUploadDrafts,gcOpenPage,cacherstats,lab2gpx};
 })();
