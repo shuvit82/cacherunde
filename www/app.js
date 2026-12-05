@@ -4518,6 +4518,7 @@ async function loadCachesFromGeocachingInner(){
         labInfo=lr.ok?` · ${lr.count} Lab-Stationen (${lr.adventures} Adventures)`:` · Labs: ${lr.message}`;
       }catch(e){labInfo=` · Labs nicht geladen (${e.message||e})`;}
     }
+    state.lastGcLoad={ok:true,center,count:caches.length,at:Date.now()};
     applyLoadedCaches(caches,status+labInfo);
     finishProgress(`${caches.length} Caches geladen${labInfo}.`);
     showToast(
@@ -4531,6 +4532,7 @@ async function loadCachesFromGeocachingInner(){
       "success",8000
     );
   }catch(e){
+    state.lastGcLoad={ok:false,center,error:e.message||String(e),at:Date.now()};
     failProgress(e.message||String(e));
     showToast(`Caches konnten nicht geladen werden: ${e.message||e}`,"error",7000);
   }finally{

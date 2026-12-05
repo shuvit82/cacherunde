@@ -109,11 +109,12 @@
         status(`Versuch ${attempt}: ${name}${extra} – ${pick.unfound} ungefundene Caches im Umkreis von ${PROBE_RADIUS_KM} km${fewFound&&pick.total?` (${Math.round(pick.foundShare*100)} % schon gefunden)`:""}. Suche Runden …`);
         setOrigin(pick.lat,pick.lon,`Zufall: ${name}${extra}`,true);
         state.lastRandomTarget={lat:pick.lat,lon:pick.lon};
-        state.randomLoadMax=300;
+        state.randomLoadMax=300;state.lastGcLoad=null;
         try{await loadCachesFromGeocaching();}
         finally{state.randomLoadMax=null;}
-        const nonLab=state.caches.filter(c=>c.type!=="Lab"&&haversine(pick,c)<=15).length;
-        if(!nonLab)throw new Error("Von geocaching.com sind am Zielort keine Caches angekommen – Abbruch, um nicht nur Lab-Runden zu zeigen. Bitte in ein paar Minuten erneut würfeln.");
+        const ld=state.lastGcLoad;
+        if(!ld||!ld.ok||km(ld.center,pick)>0.2)throw new Error(`Caches am Zielort konnten nicht geladen werden${ld?.error?": "+ld.error:""}. Abbruch, damit keine falschen Runden entstehen.`);
+        if(!ld.count)throw new Error("Von geocaching.com sind am Zielort keine Caches angekommen – Abbruch, um nicht nur Lab-Runden zu zeigen. Bitte in ein paar Minuten erneut würfeln.");
         await search(true,"#randomResults");
         if(state.routes?.length){
           remember({...pick,name});
