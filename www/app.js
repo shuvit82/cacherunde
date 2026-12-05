@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.25.5";
+const APP_VERSION="0.25.6";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -4451,12 +4451,21 @@ async function loadCachesFromGeocachingInner(){
   window.addEventListener("cr-gc-search-progress",onProgress);
   try{
     let d=null,caches=[],usedRadius=radius,outside=0,gcDiag="";
+    let best=null;const steps=[];
     for(const r of radii){
       usedRadius=r;
       setProgress(5,nearestN?`Suche die ${nearestN} nächsten Caches (Umkreis ${r} km) …`:`Suche Caches im Umkreis von ${r} km …`,"geocaching.com");
       const maxLoad=state.randomLoadMax||(nearestN?600:1000);
-      const res=await fetch(`/api/gc-search?lat=${center.lat}&lon=${center.lon}&radius=${r}&hideFound=1&max=${maxLoad}`,{cache:"no-store"});
-      d=await res.json();
+      const url=hf=>`/api/gc-search?lat=${center.lat}&lon=${center.lon}&radius=${r}&hideFound=${hf}&max=${maxLoad}`;
+      d=await (await fetch(url(1),{cache:"no-store"})).json();
+      // Liefert die Suche mit „Gefundene ausblenden“ nichts, ohne diese Option wiederholen
+      // und gefundene selbst aussortieren (seit 0.25.6, auf dem Handy kam hier teils 0 zurück).
+      let localHide=false;
+      if(d.ok&&!(d.total>0)&&!(d.results||[]).length){
+        await new Promise(res=>setTimeout(res,800));
+        const d2=await (await fetch(url(0),{cache:"no-store"})).json();
+        if(d2.ok&&(d2.results||[]).length){d=d2;localHide=true;}
+      }
       if(!d.ok){
         if(d.loginRequired){
           failProgress("Nicht bei geocaching.com angemeldet.");
@@ -4469,19 +4478,25 @@ async function loadCachesFromGeocachingInner(){
         throw new Error(`geocaching.com meldet ${d.total} Caches, liefert aber keine Liste – vermutlich zu viele Anfragen in kurzer Zeit. Bitte ein paar Minuten warten.`);
       }
       const me=(d.user||"").toLowerCase();
-      const raw=d.results||[];
+      const raw=(d.results||[]).filter(x=>!(localHide&&x.found));
       const st0=raw.filter(x=>x.status===0);
       const noEv=st0.filter(x=>!GC_EVENT_TYPES.has(x.type));
       const notMine=noEv.filter(x=>!(me&&x.owner&&x.owner.toLowerCase()===me));
       const solvedOk=notMine.filter(x=>!(onlySolved&&x.type===8&&!x.corrected));
       const all=solvedOk.map(gcResultToCache).filter(c=>Number.isFinite(c.lat)&&Number.isFinite(c.lon));
       // Schutz: nur Caches, die wirklich im Umkreis um den Suchort liegen
-      caches=all.filter(c=>haversine(center,c)<=r*1.05+0.3);
+      const inR=all.filter(c=>haversine(center,c)<=r*1.05+0.3);
+      steps.push(`${r} km: ${d.total??"?"}/${(d.results||[]).length}${localHide?" (ohne hf)":""}`);
+      // Bestes Ergebnis behalten – ein späterer leerer Schritt darf frühere Treffer nicht löschen
+      if(!best||inR.length>=best.caches.length)best={caches:inR,r,d,outside:all.length-inR.length};
+      caches=best.caches;usedRadius=best.r;
       gcDiag=`gemeldet ${d.total??"?"}, geliefert ${raw.length} (${d.pages??"?"} Seite(n)), aktiv ${st0.length}, ohne Events ${noEv.length}, ohne eigene ${notMine.length}, ohne ungelöste Mysterys ${solvedOk.length}, mit Koordinaten ${all.length}, im Umkreis ${r} km ${caches.length}`+
         (raw[0]?` · erster: ${raw[0].code} bei ${(+raw[0].lat).toFixed(3)},${(+raw[0].lon).toFixed(3)} Status ${raw[0].status}`:"");
-      outside=all.length-caches.length;
+      outside=best.outside;
       if(!nearestN||caches.length>=nearestN)break;
     }
+    if(best)d=best.d;
+    gcDiag+=` · Schritte: ${steps.join(", ")}`;
     if(outside>0&&!caches.length){
       throw new Error(`geocaching.com hat ${outside} Caches um einen anderen Ort geliefert (nicht um den Suchort). Bitte melden.`);
     }
