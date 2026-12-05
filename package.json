@@ -1,6 +1,6 @@
 {
   "name": "cacherunde",
-  "version": "0.25.3",
+  "version": "0.25.4",
   "private": true,
   "description": "Geocaching-Rundenfinder – Web-App und Android-App (Capacitor)",
   "scripts": {

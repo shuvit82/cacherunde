@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.25.3";
+const APP_VERSION="0.25.4";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -513,23 +513,10 @@ function routeCacheRate(route){
   return s.totalMin>0 ? s.cacheCount/(s.totalMin/60) : 0;
 }
 
-/* Lab-Stationen liegen oft 100–300 m auseinander und würden jede Bewertung nach „Caches pro Stunde“
-   dominieren. Für die Bewertung zählen sie deshalb nur anteilig (seit 0.25.2). */
-const LAB_WEIGHT=0.4;
-function routeCaches(route){return (route.real?.finalSequence||route.points||[]).filter(p=>p&&p.id);}
-function weightedCacheCount(route){
-  const list=routeCaches(route);
-  if(!list.length)return previewStats(route).cacheCount||0;
-  const labs=list.filter(c=>c.type==="Lab").length;
-  return (list.length-labs)+labs*LAB_WEIGHT;
-}
 function routeQualityScore(route){
   const s=previewStats(route);
-  const wc=weightedCacheCount(route);
-  const rate=s.totalMin>0?wc/(s.totalMin/60):0;
-  const list=routeCaches(route);
-  const onlyLabs=list.length>0&&list.every(c=>c.type==="Lab");
-  const sizeBonus=Math.sqrt(Math.max(0,wc))*5-(onlyLabs?12:0);
+  const rate=routeCacheRate(route);
+  const sizeBonus=Math.sqrt(Math.max(0,s.cacheCount))*5;
   const usefulLength=Math.min(12,Math.max(0,s.km))*0.35;
   const violations=(route.real?.violations ?? route.precheck?.violations ?? 0);
   const overlap=(route.real?.overlapRatio ?? route.precheck?.overlapRatio ?? 0);
