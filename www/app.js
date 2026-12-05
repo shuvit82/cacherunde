@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.25.1";
+const APP_VERSION="0.25.2";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -436,7 +436,31 @@ function buildRoutes(opts){
   // but no longer decides which 12 candidates survive the initial search.
   const minCaches=opts.minCaches||0;
   const filteredByCount=minCaches>0 ? unique.filter(r=>(r.stats?.cacheCount||0)>=minCaches) : unique;
-  return sortRoutes(filteredByCount,"quality").slice(0,12);
+  return diversifyRoutes(sortRoutes(filteredByCount,"quality"),12);
+}
+
+/* Abwechslung statt zwölfmal fast dieselbe Runde: Routen, die sich zur Hälfte überschneiden, fliegen
+   raus, und pro Ort (Mittelpunkt innerhalb 1,2 km) bleiben höchstens zwei. Reicht das nicht für
+   wenigstens vier Vorschläge, wird mit lockereren Grenzen aufgefüllt. */
+function diversifyRoutes(sorted,max){
+  const info=sorted.map(r=>{
+    const pts=r.points||[];
+    return {r,ids:new Set(pts.map(p=>p.id)),c:{lat:pts.reduce((a,p)=>a+p.lat,0)/Math.max(1,pts.length),lon:pts.reduce((a,p)=>a+p.lon,0)/Math.max(1,pts.length)}};
+  });
+  const overlap=(a,b)=>{let n=0;for(const id of a.ids)if(b.ids.has(id))n++;return n/Math.max(1,Math.min(a.ids.size,b.ids.size));};
+  const pick=(maxOverlap,perSpot,picked)=>{
+    for(const x of info){
+      if(picked.length>=max)break;
+      if(picked.includes(x))continue;
+      if(picked.some(p=>overlap(x,p)>=maxOverlap))continue;
+      if(picked.filter(p=>haversine(x.c,p.c)<1.2).length>=perSpot)continue;
+      picked.push(x);
+    }
+    return picked;
+  };
+  let picked=pick(0.5,2,[]);
+  if(picked.length<Math.min(4,info.length))picked=pick(0.8,4,picked);
+  return picked.map(x=>x.r);
 }
 
 function diagnosticsHtml(){
@@ -489,10 +513,23 @@ function routeCacheRate(route){
   return s.totalMin>0 ? s.cacheCount/(s.totalMin/60) : 0;
 }
 
+/* Lab-Stationen liegen oft 100–300 m auseinander und würden jede Bewertung nach „Caches pro Stunde“
+   dominieren. Für die Bewertung zählen sie deshalb nur anteilig (seit 0.25.2). */
+const LAB_WEIGHT=0.4;
+function routeCaches(route){return (route.real?.finalSequence||route.points||[]).filter(p=>p&&p.id);}
+function weightedCacheCount(route){
+  const list=routeCaches(route);
+  if(!list.length)return previewStats(route).cacheCount||0;
+  const labs=list.filter(c=>c.type==="Lab").length;
+  return (list.length-labs)+labs*LAB_WEIGHT;
+}
 function routeQualityScore(route){
   const s=previewStats(route);
-  const rate=routeCacheRate(route);
-  const sizeBonus=Math.sqrt(Math.max(0,s.cacheCount))*5;
+  const wc=weightedCacheCount(route);
+  const rate=s.totalMin>0?wc/(s.totalMin/60):0;
+  const list=routeCaches(route);
+  const onlyLabs=list.length>0&&list.every(c=>c.type==="Lab");
+  const sizeBonus=Math.sqrt(Math.max(0,wc))*5-(onlyLabs?12:0);
   const usefulLength=Math.min(12,Math.max(0,s.km))*0.35;
   const violations=(route.real?.violations ?? route.precheck?.violations ?? 0);
   const overlap=(route.real?.overlapRatio ?? route.precheck?.overlapRatio ?? 0);
