@@ -113,7 +113,7 @@
         try{await loadCachesFromGeocaching();}
         finally{state.randomLoadMax=null;}
         const ld=state.lastGcLoad;
-        if(!ld||!ld.ok||km(ld.center,pick)>0.2)throw new Error(`Caches am Zielort konnten nicht geladen werden${ld?.error?": "+ld.error:""}. Abbruch, damit keine falschen Runden entstehen.`);
+        if(!ld||!ld.ok||km(ld.center,pick)>0.2)throw new Error(`Caches am Zielort konnten nicht geladen werden${ld?.error?": "+ld.error.replace(/\.$/,""):""}. Abbruch, damit keine falschen Runden entstehen.`);
         if(!ld.count)throw new Error("Von geocaching.com sind am Zielort keine Caches angekommen – Abbruch, um nicht nur Lab-Runden zu zeigen. Bitte in ein paar Minuten erneut würfeln.");
         await search(true,"#randomResults");
         if(state.routes?.length){
