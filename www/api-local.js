@@ -11,7 +11,7 @@
 (function(){
   "use strict";
 
-  const VERSION="0.24.0";
+  const VERSION="0.25.0";
   const TILE_CACHE="cacherunde-tiles";
   const nativeFetch=window.fetch.bind(window);
 
@@ -251,6 +251,13 @@
       const coords=q.get("coords");
       if(!coords)return text("coords fehlt",400);
       return passThrough(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=false`);
+    },
+
+    // Fahrzeiten vom ersten Punkt zu allen weiteren in einer Anfrage (Zufallsziel)
+    async "/api/car-table"(q){
+      const coords=q.get("coords");
+      if(!coords)return text("coords fehlt",400);
+      return passThrough(`https://router.project-osrm.org/table/v1/driving/${coords}?sources=0&annotations=duration`);
     },
 
     async "/api/elevation"(q){

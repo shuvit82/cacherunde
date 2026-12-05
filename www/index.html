@@ -33,7 +33,7 @@
   <div id="progressText" class="progress-text">Bereit.</div>
 </div>
 <div style="background:#fff3cd;color:#664d03;border-bottom:1px solid #ffecb5;padding:8px 18px;text-align:center;font-weight:800">
-  TESTBUILD 0.24.0 · Eigene Symbole für Cachetypen</div>
+  TESTBUILD 0.25.0 · Zufallsziel</div>
 
   <div id="toast" class="toast hidden"></div>
 
@@ -115,6 +115,28 @@
           </select>
         </label>
         <button id="quickSearch" class="primary span2">Touren für heute finden</button>
+      </div>
+
+      <div class="card" id="randomCard">
+        <h2>Zufallsziel</h2>
+        <p class="muted">Die App würfelt einen Ort in deiner Umgebung und sucht dort mit den Einstellungen oben nach Runden. Gibt es dort nichts Passendes, würfelt sie neu (höchstens 5 Versuche).</p>
+        <div class="form-grid">
+          <label>Begrenzung
+            <select id="randomMode">
+              <option value="radius">Umkreis (Luftlinie)</option>
+              <option value="drive">Max. Autofahrt</option>
+            </select>
+          </label>
+          <label><span id="randomValueLabel">Umkreis in km</span>
+            <input id="randomValue" type="number" min="5" max="150" step="5" value="40"/>
+          </label>
+          <label>Mindestabstand in km
+            <input id="randomMin" type="number" min="0" max="100" step="1" value="10"/>
+          </label>
+          <label class="toggle-row" style="align-self:end"><input id="randomFewFound" type="checkbox" checked/> Gegenden mit wenig Funden bevorzugen</label>
+          <button id="randomGo" class="primary span2">🎲 Zufallsziel würfeln</button>
+        </div>
+        <div id="randomStatus" class="muted" style="margin-top:8px"></div>
       </div>
 
       <div class="card">
@@ -646,5 +668,6 @@ window.addEventListener("error", function(e){
 <script src="offline-map.js"></script>
 <script src="cache-icons.js"></script>
 <script src="app.js"></script>
+<script src="random-target.js"></script>
 </body>
 </html>
