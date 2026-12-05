@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.25.6";
+const APP_VERSION="0.26.0";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -436,7 +436,7 @@ function buildRoutes(opts){
   // but no longer decides which 12 candidates survive the initial search.
   const minCaches=opts.minCaches||0;
   const filteredByCount=minCaches>0 ? unique.filter(r=>(r.stats?.cacheCount||0)>=minCaches) : unique;
-  return diversifyRoutes(sortRoutes(filteredByCount,"quality"),12);
+  return diversifyRoutes(sortRoutes(filteredByCount,"quality"),opts.maxRoutes||12);
 }
 
 /* Abwechslung statt zwölfmal fast dieselbe Runde: Routen, die sich zur Hälfte überschneiden, fliegen
@@ -1481,7 +1481,7 @@ function cachesAlongRoute(coords,seq,opts){
     return {c,pos:n.pos,existing:true};
   });
   const extra=filteredCaches(opts)
-    .filter(c=>!inRoute.has(c.id)&&!cacheHealth(c).warn)
+    .filter(c=>!inRoute.has(c.id)&&!cacheHealth(c).warn&&!state.tripReservedIds?.has(c.id))
     .map(c=>({c,...nearestOnLine(coords,c)}))
     .filter(x=>x.d<=ON_ROUTE_M);
   return {placed,extra};
@@ -3473,8 +3473,8 @@ function updateTripDataStatus(){
   const radius=tripRadiusKm();
   const nearby=cachesNearTripOrigin(radius);
   const suitable=nearby.filter(c=>!c.found && c.type!=="Multi" && (c.type!=="Mystery" || c.corrected));
-  text.innerHTML=`Im Umkreis von ca. ${radius.toFixed(0)} km um <strong>${state.tripOrigin.name}</strong>: `+
-    `<strong>${nearby.length}</strong> importierte Caches, davon <strong>${suitable.length}</strong> grundsätzlich geeignet.`;
+  text.innerHTML=`Im Umkreis von ca. ${radius.toFixed(0)} km um <strong>${state.tripOrigin.name}</strong> sind aktuell <strong>${nearby.length}</strong> Caches geladen. `+
+    `„Mehrtagestour planen“ lädt Caches und Labs von geocaching.com automatisch nach.`;
 }
 
 function showTripAreaOnMap(){
@@ -3620,7 +3620,8 @@ const suggestTrip=debounce(async()=>{
   renderLocationSuggestions("#tripSuggestions",items,item=>{
     $("#tripSearch").value=item.display_name||item.name||q;
     state.tripOrigin={lat:+item.lat,lon:+item.lon,name:item.name||item.display_name||q};
-    $("#tripOriginStatus").textContent=`Ausgangspunkt: ${state.tripOrigin.name}`;
+    state.lodgingCandidates=[];state.selectedLodging=null;state.lodgingManual=false;$("#lodgingResults")&&($("#lodgingResults").innerHTML="");
+    $("#tripOriginStatus").textContent=`Reiseziel: ${state.tripOrigin.name}`;
     updateTripDataStatus();
   });
 },350);
@@ -3633,7 +3634,8 @@ async function searchTripOrigin(){
     const d=await res.json(),first=d.results?.[0];
     if(!first){$("#tripOriginStatus").textContent="Kein Ort gefunden.";return;}
     state.tripOrigin={lat:+first.lat,lon:+first.lon,name:first.name||q};
-    $("#tripOriginStatus").textContent=`Ausgangspunkt: ${state.tripOrigin.name}`;
+    state.lodgingCandidates=[];state.selectedLodging=null;state.lodgingManual=false;$("#lodgingResults")&&($("#lodgingResults").innerHTML="");
+    $("#tripOriginStatus").textContent=`Reiseziel: ${state.tripOrigin.name}`;
     updateTripDataStatus();
   }catch(e){$("#tripOriginStatus").textContent="Ortssuche fehlgeschlagen.";}
 }
@@ -3705,8 +3707,9 @@ function lodgingRatingText(l){
     : "Keine Bewertungsquelle verbunden";
 }
 
-async function findLodgingCandidates(){
-  if(!state.tripOrigin){alert("Bitte zuerst Reise-Ausgangspunkt wählen.");return;}
+async function findLodgingCandidates(silentArg=false){
+  const silent=silentArg===true; // Klick übergibt ein Event-Objekt
+  if(!state.tripOrigin){alert("Bitte zuerst ein Reiseziel wählen.");return;}
   const type=$("#lodgingType").value;
   if(type==="none"){
     state.lodgingCandidates=[];state.selectedLodging=null;
@@ -3737,13 +3740,33 @@ async function findLodgingCandidates(){
         ...state.lodgingCandidates.slice(enriched.length)
       ];
     }
-    if(state.currentTripPlan?.routes?.length){
-      state.lodgingCandidates=state.lodgingCandidates.map(x=>({...x,fit:lodgingDistanceScore(x,state.currentTripPlan.routes)})).sort((a,b)=>(a.fit?.score??999)-(b.fit?.score??999));
-    }
+    state.lodgingFor=`${state.tripOrigin.lat},${state.tripOrigin.lon},${type},${radius}`;
+    rankLodgings();
     renderLodgingResults();
-    finishProgress(`${state.lodgingCandidates.length} Unterkunft/-künfte gefunden.`);
+    if(!silent)finishProgress(`${state.lodgingCandidates.length} Unterkunft/-künfte gefunden.`);
   }catch(e){
-    failProgress(e.message||"Unterkunftssuche fehlgeschlagen");
+    if(!silent)failProgress(e.message||"Unterkunftssuche fehlgeschlagen");
+    else throw e;
+  }
+}
+
+/* Unterkünfte bewerten (seit 0.26.0): geeignete Caches im Umkreis, Nähe zum Ziel, Bewertung.
+   Ohne eigene Wahl wird die beste vorgeschlagen; „Auswählen“ übersteuert das. */
+function rankLodgings(){
+  if(!state.lodgingCandidates?.length)return;
+  const base=getOpts(true);
+  const pool=filteredCaches({...base,start:state.tripOrigin,radius:200,minCaches:0});
+  const qw=+($("#lodgingQualityWeight")?.value||1);
+  state.lodgingCandidates=state.lodgingCandidates.map(l=>{
+    const near=pool.filter(c=>haversine(l,c)<=8).length;
+    const toGoal=haversine(l,state.tripOrigin);
+    const rating=Number.isFinite(+l.rating)?+l.rating:null;
+    const q=rating!=null?((rating-3.5)*0.9+Math.min(0.8,Math.log10((+l.reviewCount||0)+1)*0.18))*qw:0;
+    return {...l,density:near,toGoalKm:toGoal,suggestScore:Math.sqrt(near)*3-toGoal*0.6+q*3};
+  }).sort((a,b)=>b.suggestScore-a.suggestScore);
+  if(!state.lodgingManual||!state.lodgingCandidates.some(l=>l.osmId===state.selectedLodging?.osmId)){
+    state.lodgingManual=false;
+    state.selectedLodging=state.lodgingCandidates[0]||null;
   }
 }
 function renderLodgingResults(){
@@ -3760,10 +3783,14 @@ function renderLodgingResults(){
       <div class="lodging-meta">${lodgingLabel(l.type)}${l.address?` · ${l.address}`:""}</div>
       <div class="lodging-rating">${lodgingRatingText(l)}</div>
       <div class="review-source-note">Bewertungen: ${reviewSourceLabel(preferredReviewSource(l))}</div>
-      ${l.fit?`<div class="lodging-meta">Ø ${l.fit.avgKm.toFixed(1)} km · max. ${l.fit.maxKm.toFixed(1)} km zu den Tagesrunden</div><div class="quality-score">Gesamtscore: ${l.fit.score.toFixed(2)}</div>`:""}
+      ${l.density!=null?`<div class="lodging-meta">${l.density} passende Caches im Umkreis von 8 km · ${l.toGoalKm.toFixed(1)} km zum Ziel</div>`:""}
+      ${state.selectedLodging?.osmId===l.osmId?`<div class="quality-score">${state.lodgingManual?"✓ Deine Wahl":"★ Vorschlag"} – Ausgangspunkt der Tagesrunden</div>`:""}
       <div class="review-actions"><button class="ghost reviews">Bewertungen ansehen</button><button class="ghost availability">Verfügbarkeit prüfen</button></div>
       <div class="data-actions" style="margin-top:8px"><button class="ghost choose">Auswählen</button><button class="ghost map">Karte</button></div>`;
-    card.querySelector(".choose").onclick=()=>{state.selectedLodging=l;if(state.currentTripPlan)state.currentTripPlan.lodging=l;renderLodgingResults();if(state.currentTripPlan?.routes)renderTripPlan(state.currentTripPlan.routes,state.currentTripPlan.routes.length);};
+    card.querySelector(".choose").onclick=()=>{
+      state.selectedLodging=l;state.lodgingManual=true;renderLodgingResults();
+      showToast(`${l.name||lodgingLabel(l.type)} gewählt – „Mehrtagestour planen“ rechnet die Tage ab hier.`,"success",5000);
+    };
     card.querySelector(".map").onclick=()=>{switchTab("karte");state.layers.route.clearLayers();L.marker([l.lat,l.lon]).bindPopup(`<strong>${l.name||lodgingLabel(l.type)}</strong>`).addTo(state.layers.route);state.map.setView([l.lat,l.lon],13);};
     card.querySelector(".reviews").onclick=()=>window.open(lodgingReviewUrl(l),"_blank","noopener");
     card.querySelector(".availability").onclick=()=>window.open(lodgingAvailabilityUrl(l),"_blank","noopener");
@@ -3799,9 +3826,9 @@ async function optimizeTripCandidate(route,origin,tripOpts,idx,total){
   if(seq.length<2)return null;
 
   const routeOpts={
+    ...(tripOpts.baseOpts||{maxGap:15,speed:4.5,stopTime:5,excludeFound:true,tradis:true,mysteries:true,multis:false,labs:true}),
     start:{lat:origin.lat,lon:origin.lon,ele:null},
-    radius:tripOpts.radius,maxGap:15,maxTime:tripOpts.maxWalk,
-    speed:4.5,stopTime:5,excludeFound:true,tradis:true,mysteries:true,multis:false,labs:true,minCaches:tripOpts.minCaches
+    radius:tripOpts.radius,maxTime:tripOpts.maxWalk,minCaches:tripOpts.minCaches
   };
 
   try{
@@ -3861,7 +3888,7 @@ async function optimizeTripCandidate(route,origin,tripOpts,idx,total){
     const geometry={type:"LineString",coordinates:mergeGeometries(toFirst.geometry,cacheReal.geometry,fromLast.geometry)};
     const walkingDistance=(toFirst.distance||0)+(cacheReal.distance||0)+(fromLast.distance||0);
     const walkingDuration=(toFirst.duration||0)+(cacheReal.duration||0)+(fromLast.duration||0);
-    const totalDuration=walkingDuration+finalSeq.length*5*60;
+    const totalDuration=walkingDuration+finalSeq.length*(routeOpts.stopTime||5)*60;
 
     let drive=null;
     try{drive=await carRoute(origin,parking);}catch(e){}
@@ -3918,8 +3945,8 @@ function chooseTripDays(candidates,days){
       const ids=routeCacheIds(r);
       let cacheOverlap=0;
       chosen.forEach(c=>cacheOverlap=Math.max(cacheOverlap,setOverlap(ids,routeCacheIds(c))));
-      if(cacheOverlap>.35)continue;
-      const score=(r.tripScore||0)-cacheOverlap*140;
+      if(cacheOverlap>0)continue; // ein Cache lässt sich nur einmal finden
+      const score=(r.tripScore||0);
       if(score>bestScore){bestScore=score;best=r;}
     }
     if(!best)break;
@@ -4004,84 +4031,118 @@ function replaceTripDay(index){
     if(usedIds.has(cand.id))continue;
     let ov=0;
     others.forEach(r=>ov=Math.max(ov,setOverlap(routeCacheIds(cand),routeCacheIds(r))));
-    if(ov>.35)continue;
-    const s=(cand.tripScore||0)-ov*140;
+    if(ov>0)continue; // keine gemeinsamen Caches mit den anderen Tagen
+    const s=(cand.tripScore||0);
     if(s>bestScore){bestScore=s;best=cand;}
   }
-  if(!best){alert("Keine passende Alternative mit geringer Überschneidung gefunden.");return;}
+  if(!best){showToast("Keine weitere geprüfte Runde ohne gemeinsame Caches mit den anderen Tagen. „Gründlich“ prüft mehr Kandidaten.","warn",6000);return;}
   plan.routes[index]=best;
   renderTripPlan(plan.routes,plan.routes.length);
 }
 
+/* Mehrtagestour (neu in 0.26.0):
+   1. Caches + Labs um das Ziel von geocaching.com laden
+   2. Unterkunft vorschlagen (oder deine Wahl), Caches ggf. um die Unterkunft nachladen
+   3. Runden mit den Einstellungen aus „Heute“ bauen, echt prüfen (Autofahrt ab Unterkunft)
+   4. Tage zusammenstellen: keine gemeinsamen Caches, möglichst verschiedene Gegenden */
 async function planMultiDayTrip(){
-  if(!state.tripOrigin){alert("Bitte zuerst Reise-Ausgangspunkt suchen.");return;}
+  if(!state.tripOrigin){alert("Bitte zuerst ein Reiseziel wählen.");return;}
   const days=+$("#tripDays").value,maxWalk=+$("#tripWalk").value,minCaches=+$("#tripMinCaches").value,maxDrive=+$("#tripDrive").value,priority=$("#tripPriority").value;
-  const mode=$("#tripDataMode").value;
-  updateTripDataStatus();
+  const depthFactor=+($("#tripOptimizeDepth")?.value||2);
+  const lodgingType=$("#lodgingType")?.value||"none";
+  const radius=tripRadiusKm();
+  const host=$("#tripResults");
+  const note=t=>{host.innerHTML=`<div class="card"><strong>${t}</strong></div>`;};
+  const loadAround=async(center,label)=>{
+    setProgress(6,`Lade Caches und Labs um ${label} (${radius.toFixed(0)} km) …`,"Mehrtagestour");
+    note(`Lade Caches und Labs um ${label} …`);
+    state.loadOverride={center,radius,max:1000};state.lastGcLoad=null;
+    try{await loadCachesFromGeocaching();}finally{state.loadOverride=null;}
+    const ld=state.lastGcLoad;
+    if(!ld?.ok)throw new Error(`Caches um ${label} konnten nicht geladen werden${ld?.error?": "+ld.error:""}`);
+    return ld;
+  };
 
-  if(mode==="prepare"){
-    const prep=+$("#tripPrepRadius").value;
-    const nearby=state.caches.filter(c=>haversine(state.tripOrigin,c)<=prep);
-    const host=$("#tripResults");
-    host.innerHTML=`<div class="card"><strong>Reisegebiet vorbereitet</strong><p>Für <strong>${state.tripOrigin.name}</strong> sind aktuell ${nearby.length} importierte Caches im ${prep}-km-Umkreis vorhanden.</p><p class="muted">Für eine belastbare Mehrtagesplanung sollte dieser Bereich möglichst vollständig als GPX importiert sein.</p></div>`;
-    finishProgress("Reisegebiet vorbereitet.");
-    return;
+  try{
+    // 1) Caches um das Ziel
+    if(isNativeApp())await loadAround(state.tripOrigin,state.tripOrigin.name);
+    let base={lat:state.tripOrigin.lat,lon:state.tripOrigin.lon,name:state.tripOrigin.name};
+
+    // 2) Unterkunft
+    state.currentLodging=null;
+    if(lodgingType!=="none"){
+      const key=`${state.tripOrigin.lat},${state.tripOrigin.lon},${lodgingType},${+$("#lodgingRadius").value}`;
+      if(!state.lodgingCandidates?.length||state.lodgingFor!==key){
+        setProgress(30,"Suche Unterkünfte …","Mehrtagestour");
+        state.lodgingManual=false;
+        try{await findLodgingCandidates(true);}catch(e){showToast("Unterkunftssuche fehlgeschlagen – plane ab dem Ziel.","warn",5000);}
+      }else{rankLodgings();renderLodgingResults();}
+      if(state.selectedLodging){
+        state.currentLodging=state.selectedLodging;
+        base={lat:state.selectedLodging.lat,lon:state.selectedLodging.lon,name:state.selectedLodging.name||lodgingLabel(state.selectedLodging.type)};
+        if(isNativeApp()&&haversine(base,state.tripOrigin)>3)await loadAround(base,base.name);
+      }
+    }
+
+    // 3) Kandidaten mit den Einstellungen aus „Heute“
+    const baseOpts=getOpts(true);
+    const opts={...baseOpts,start:{lat:base.lat,lon:base.lon,ele:null},radius,maxTime:maxWalk,minCaches,maxRoutes:Math.max(24,days*6)};
+    setProgress(40,"Baue Rundenkandidaten …","Mehrtagestour");
+    const candidates=buildRoutes(opts);
+    if(!candidates.length){
+      host.innerHTML=`<div class="card"><strong>Keine geeigneten Rundenkandidaten um ${base.name}.</strong>${diagnosticsHtml()}<p class="muted">Mehr Anfahrt, mehr Wanderzeit oder weniger Mindest-Caches zulassen.</p></div>`;
+      failProgress("Keine Kandidaten.");return;
+    }
+
+    // 4) Echt prüfen und Tage ohne gemeinsame Caches auswählen
+    const pre=r=>{
+      let sc=(r.stats.cacheCount||0)*3-(r.startDistance||0)*2-(r.stats.km||0)*.2;
+      if(priority==="caches")sc+=(r.stats.cacheCount||0)*3;
+      if(priority==="drive")sc-=(r.startDistance||0)*3;
+      if(priority==="hike")sc-=(r.stats.km||0);
+      return sc;
+    };
+    const maxChecks=Math.min(candidates.length,days*depthFactor+2);
+    const tripOpts={maxWalk,maxDrive,minCaches,radius,priority,baseOpts};
+    const reserved=new Set(),accepted=[],spares=[];
+    let remaining=[...candidates],checks=0;
+    state.tripReservedIds=reserved;
+    while(remaining.length&&checks<maxChecks&&(accepted.length<days||spares.length<Math.min(3,days))){
+      // nächster Kandidat: gute Vorbewertung, aber nicht direkt neben schon gewählten Tagen
+      remaining.sort((a,b)=>{
+        const c=r=>routeCenter(r)||{lat:base.lat,lon:base.lon};
+        const near=r=>accepted.filter(x=>haversine(c(x),c(r))<2.5).length*15;
+        return (pre(b)-near(b))-(pre(a)-near(a));
+      });
+      const cand=remaining.shift();
+      if([...routeCacheIds(cand)].some(id=>reserved.has(id)))continue;
+      checks++;
+      const r=await optimizeTripCandidate(cand,base,tripOpts,checks-1,maxChecks);
+      if(!r)continue;
+      const ids=routeCacheIds(r);
+      if([...ids].some(id=>reserved.has(id)))continue;
+      if(accepted.length<days){accepted.push(r);ids.forEach(id=>reserved.add(id));}
+      else spares.push(r);
+      await sleep(250);
+    }
+    state.tripReservedIds=null;
+
+    if(!accepted.length){
+      host.innerHTML='<div class="card"><strong>Keine real geprüfte Tagesrunde erfüllt die Vorgaben.</strong><p class="muted">Echte Fahrzeit, Wanderzeit oder Mindestzahl Caches lagen bei allen geprüften Kandidaten außerhalb deiner Grenzen. Mehr Anfahrt/Wanderzeit zulassen oder „Gründlich“ wählen.</p></div>';
+      failProgress("Keine Tagesrunde bestand die reale Prüfung.");return;
+    }
+    setProgress(90,"Ermittle Ortsnamen …","Mehrtagestour");
+    await enrichRouteNames([...accepted,...spares]);
+    state.tripCandidatePool=[...accepted,...spares];
+    state.currentTripPlan={origin:{...state.tripOrigin},base,routes:accepted,lodging:state.currentLodging||null,createdAt:new Date().toISOString()};
+    state.lastFinishText=`${state.tripOrigin.name}: ${accepted.length} Tagesrunden geplant`;
+    renderTripPlan(accepted,days);
+    finishProgress(`${accepted.length} von ${days} Tagen geplant – ohne gemeinsame Caches.`);
+  }catch(e){
+    state.tripReservedIds=null;state.loadOverride=null;
+    note("Mehrtagestour fehlgeschlagen: "+(e.message||e));
+    failProgress(e.message||"Mehrtagestour fehlgeschlagen");
   }
-
-  const radius=Math.max(10,Math.min(50,maxDrive*.8));
-  const imported=cachesNearTripOrigin(radius);
-  if(!imported.length){
-    $("#tripResults").innerHTML=`<div class="card"><strong>Keine importierten Caches im Reisegebiet.</strong><p class="muted">Im Planungsradius von ca. ${radius.toFixed(0)} km um ${state.tripOrigin.name} liegen keine Caches aus deinem aktuellen GPX-Bestand.</p></div>`;
-    finishProgress("Keine lokalen Cache-Daten im Reisegebiet.");
-    return;
-  }
-
-  setProgress(8,`Erzeuge Routenkandidaten aus ${imported.length} importierten Caches …`,"Mehrtagestour");
-  const opts={start:{lat:state.tripOrigin.lat,lon:state.tripOrigin.lon,ele:null},radius,maxGap:15,maxTime:maxWalk,speed:4.5,stopTime:5,excludeFound:true,tradis:true,mysteries:true,multis:false,minCaches};
-  let candidates=buildRoutes(opts);
-  await enrichRouteNames(candidates);
-
-  if(!candidates.length){
-    $("#tripResults").innerHTML='<div class="card"><strong>Keine geeigneten Kandidaten gefunden.</strong><p class="muted">Filter lockern oder mehr Anfahrt/Wanderzeit zulassen.</p></div>';
-    finishProgress("Keine Kandidaten.");
-    return;
-  }
-
-  const depth=Math.min(+$("#tripOptimizeDepth").value||6,candidates.length);
-  const preselected=[...candidates].sort((a,b)=>{
-    let sa=(a.stats.cacheCount||0)*3-(a.startDistance||0)*2-(a.stats.km||0)*.2;
-    let sb=(b.stats.cacheCount||0)*3-(b.startDistance||0)*2-(b.stats.km||0)*.2;
-    if(priority==="caches"){sa+=(a.stats.cacheCount||0)*3;sb+=(b.stats.cacheCount||0)*3;}
-    if(priority==="drive"){sa-=(a.startDistance||0)*3;sb-=(b.startDistance||0)*3;}
-    if(priority==="hike"){sa-=(a.stats.km||0);sb-=(b.stats.km||0);}
-    return sb-sa;
-  }).slice(0,depth);
-
-  setProgress(18,`${preselected.length} Kandidaten werden real geprüft …`,"Reiseoptimierung");
-  const optimized=[];
-  const tripOpts={maxWalk,maxDrive,minCaches,radius,priority};
-  for(let i=0;i<preselected.length;i++){
-    const r=await optimizeTripCandidate(preselected[i],state.tripOrigin,tripOpts,i,preselected.length);
-    if(r)optimized.push(r);
-    await sleep(350);
-  }
-
-  if(!optimized.length){
-    $("#tripResults").innerHTML='<div class="card"><strong>Keine real geprüfte Tagesrunde erfüllt die Vorgaben.</strong><p class="muted">Die echte Fahrzeit, Wanderzeit oder Mindestzahl Caches war bei allen Kandidaten außerhalb deiner Grenzen.</p></div>';
-    failProgress("Keine Tagesrunde bestand die reale Prüfung.");
-    return;
-  }
-
-  state.tripCandidatePool=optimized;
-  const chosen=chooseTripDays(optimized,days);
-  state.currentTripPlan={origin:{...state.tripOrigin},routes:chosen,createdAt:new Date().toISOString()};
-  if($("#lodgingType").value!=="none" && state.lodgingCandidates.length){
-    const best=autoSelectBestLodging(chosen);
-    if(best)state.currentTripPlan.lodging=best;
-  }
-  setProgress(92,"Stelle optimierte Reise zusammen …","Reiseoptimierung");
-  renderTripPlan(chosen,days);
-  finishProgress(`${chosen.length} von ${days} Tagen real optimiert.`);
 }
 
 function renderTripPlan(routes,days,loaded=false){
@@ -4098,12 +4159,12 @@ function renderTripPlan(routes,days,loaded=false){
   overview.className="card trip-overview";
   overview.innerHTML=`<div class="section-head"><div><span class="eyebrow">REISEPLAN</span><h2 style="margin:4px 0">${state.currentTripPlan?.origin?.name||state.tripOrigin?.name||"Cache-Reise"} · ${routes.length} Tage</h2></div><button id="saveWholeTrip" class="primary">Reise speichern</button></div>
     <div class="profile-grid">
-      <div><strong>${totals.caches}</strong><span>Cache-Slots</span></div>
+      <div><strong>${totals.caches}</strong><span>Caches</span></div>
       <div><strong>${totals.km.toFixed(1)} km</strong><span>Wandern gesamt</span></div>
       <div><strong>${fmtMin(totals.driveMin)}</strong><span>Anfahrt gesamt</span></div>
       <div><strong>↑ ${Math.round(totals.gain)} m</strong><span>Höhenmeter</span></div>
     </div>
-    <p class="muted">Alle Tagesrunden wurden mit echter Fahrzeit und echtem Fußrouting geprüft. Größter Doppelweg-Anteil innerhalb eines Tages: ${Math.round(ov)} %.</p>${state.currentTripPlan?.lodging?`<div class="trip-lodging-summary"><strong>Übernachtung: ${state.currentTripPlan.lodging.name||lodgingLabel(state.currentTripPlan.lodging.type)}</strong><br>${state.currentTripPlan.lodging.fit?`Ø ${state.currentTripPlan.lodging.fit.avgKm.toFixed(1)} km · max. ${state.currentTripPlan.lodging.fit.maxKm.toFixed(1)} km zu den Tagesrunden`:""}</div>`:""}`;
+    <p class="muted">Alle Tagesrunden wurden mit echter Fahrzeit und echtem Fußrouting geprüft. Größter Doppelweg-Anteil innerhalb eines Tages: ${Math.round(ov)} %.</p>${state.currentTripPlan?.lodging?`<div class="trip-lodging-summary"><strong>Übernachtung: ${escapeHtml(state.currentTripPlan.lodging.name||lodgingLabel(state.currentTripPlan.lodging.type))}</strong> ${state.lodgingManual?"(deine Wahl)":"(Vorschlag)"}<br>Alle Anfahrten starten hier${state.currentTripPlan.lodging.density!=null?` · ${state.currentTripPlan.lodging.density} passende Caches im Umkreis von 8 km`:""}. Andere Unterkunft? Oben „Auswählen“ tippen und neu planen.</div>`:`<div class="trip-lodging-summary">Ohne Unterkunft – alle Anfahrten starten am Reiseziel.</div>`}<p class="muted">Keine zwei Tage teilen sich einen Cache.</p>`;
   host.appendChild(overview);
   $("#saveWholeTrip").onclick=saveCurrentTrip;
 
@@ -4432,14 +4493,16 @@ async function loadCachesFromGeocachingInner(){
     showToast("Die Cache-Suche über geocaching.com geht nur in der Android-App.","error",5000);
     return;
   }
-  const center=planningCenter();
+  // state.loadOverride (seit 0.26.0): Mittelpunkt/Umkreis für Reiseplanung u. a. vorgeben
+  const ov=state.loadOverride||null;
+  const center=ov?.center?{lat:+ov.center.lat,lon:+ov.center.lon}:planningCenter();
   if(!center){
     showToast("Bitte zuerst einen Ausgangspunkt wählen (Standort verwenden oder Ort suchen).","error",5000);
     return;
   }
-  const radius=+($("#quickRadius")?.value||10);
+  const radius=ov?.radius??+($("#quickRadius")?.value||10);
   // "Die X nächsten" (seit 0.21.1): kleiner Umkreis zuerst, nur bei Bedarf erweitern; selbst nach Entfernung sortieren.
-  const countSel=$("#gcCount")?.value||"all";
+  const countSel=ov?"all":($("#gcCount")?.value||"all");
   const nearestN=countSel==="all"?0:Math.max(1,parseInt(countSel,10)||0);
   const onlySolved=$("#gcOnlySolved")?$("#gcOnlySolved").checked:true;
   const radii=nearestN?[2,4,8,15,30,50]:[radius];
@@ -4455,7 +4518,7 @@ async function loadCachesFromGeocachingInner(){
     for(const r of radii){
       usedRadius=r;
       setProgress(5,nearestN?`Suche die ${nearestN} nächsten Caches (Umkreis ${r} km) …`:`Suche Caches im Umkreis von ${r} km …`,"geocaching.com");
-      const maxLoad=state.randomLoadMax||(nearestN?600:1000);
+      const maxLoad=state.randomLoadMax||ov?.max||(nearestN?600:1000);
       const url=hf=>`/api/gc-search?lat=${center.lat}&lon=${center.lon}&radius=${r}&hideFound=${hf}&max=${maxLoad}`;
       d=await (await fetch(url(1),{cache:"no-store"})).json();
       // Liefert die Suche mit „Gefundene ausblenden“ nichts, ohne diese Option wiederholen
