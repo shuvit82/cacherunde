@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.25.0";
+const APP_VERSION="0.25.1";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -2299,8 +2299,9 @@ function showRouteOnMap(r){
 
 function downloadRouteGPX(r){return shareRouteGPX(r,{download:true});}
 
-async function search(quick=false){
-  const host=$(quick?"#quickResults":"#advancedResults");
+async function search(quick=false,hostSel=null){
+  const resultsSel=hostSel||(quick?"#quickResults":"#advancedResults");
+  const host=$(resultsSel);
   // Läuft noch ein Laden von geocaching.com, erst darauf warten (sonst wird mit alten Caches gesucht).
   if(state.gcLoading){
     host.innerHTML='<div class="card"><strong>Warte, bis die Caches von geocaching.com geladen sind …</strong></div>';
@@ -2346,7 +2347,7 @@ async function search(quick=false){
   await enrichRouteNames(state.routes);
   setProgress(90,"Ergebnisliste wird aufgebaut …","Tourensuche");
   renderRoutes(
-    quick?"#quickResults":"#advancedResults",
+    resultsSel,
     state.routes,
     quick?($("#quickSort")?.value||"quality"):($("#sortBy")?.value||"quality")
   );

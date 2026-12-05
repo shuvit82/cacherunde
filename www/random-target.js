@@ -110,7 +110,7 @@
         setOrigin(pick.lat,pick.lon,`Zufall: ${name}${extra}`,true);
         state.lastRandomTarget={lat:pick.lat,lon:pick.lon};
         try{await loadCachesFromGeocaching();}catch(e){}
-        await search(true);
+        await search(true,"#randomResults");
         if(state.routes?.length){
           remember({...pick,name});
           status(`🎲 ${name}${extra}: ${state.routes.length} Runde(n) gefunden. Nicht dein Ding? Einfach nochmal würfeln.`);

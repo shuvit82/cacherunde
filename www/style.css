@@ -87,7 +87,7 @@ textarea{border:1px solid var(--line);border-radius:12px;padding:12px;background
 .route-actions{grid-template-columns:repeat(3,1fr)}
 @media(max-width:720px){.route-actions{grid-template-columns:1fr 1fr}}
 
-.bottom-nav{grid-template-columns:repeat(5,minmax(0,1fr))}
+.bottom-nav{grid-template-columns:repeat(6,minmax(0,1fr))}
 .bottom-nav .nav-btn{min-width:0;padding-left:6px;padding-right:6px}
 
 .search-suggestions{margin-top:6px;border:1px solid var(--line);border-radius:12px;background:#fff;overflow:hidden;box-shadow:0 10px 24px rgba(0,0,0,.08);max-height:280px;overflow-y:auto;position:relative;z-index:1200}
@@ -279,3 +279,7 @@ button{min-height:42px}
 .cr-legend-grid{display:grid;grid-template-columns:1fr;gap:4px}
 .cr-legend-row{display:flex;align-items:center;gap:8px;font-size:12.5px;white-space:nowrap}
 .cr-legend-row svg{flex:none}
+
+/* Sechs Reiter (0.25.1): Knöpfe teilen sich die Breite */
+.bottom-nav .nav-btn{flex:1 1 0;min-width:0;padding-left:4px;padding-right:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:380px){.bottom-nav .nav-btn{font-size:13px}}
