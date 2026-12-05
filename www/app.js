@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.25.4";
+const APP_VERSION="0.25.5";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -4450,7 +4450,7 @@ async function loadCachesFromGeocachingInner(){
   };
   window.addEventListener("cr-gc-search-progress",onProgress);
   try{
-    let d=null,caches=[],usedRadius=radius,outside=0;
+    let d=null,caches=[],usedRadius=radius,outside=0,gcDiag="";
     for(const r of radii){
       usedRadius=r;
       setProgress(5,nearestN?`Suche die ${nearestN} nächsten Caches (Umkreis ${r} km) …`:`Suche Caches im Umkreis von ${r} km …`,"geocaching.com");
@@ -4469,15 +4469,16 @@ async function loadCachesFromGeocachingInner(){
         throw new Error(`geocaching.com meldet ${d.total} Caches, liefert aber keine Liste – vermutlich zu viele Anfragen in kurzer Zeit. Bitte ein paar Minuten warten.`);
       }
       const me=(d.user||"").toLowerCase();
-      const all=(d.results||[])
-        .filter(x=>x.status===0)
-        .filter(x=>!GC_EVENT_TYPES.has(x.type))
-        .filter(x=>!(me&&x.owner&&x.owner.toLowerCase()===me))
-        .filter(x=>!(onlySolved&&x.type===8&&!x.corrected))
-        .map(gcResultToCache)
-        .filter(c=>Number.isFinite(c.lat)&&Number.isFinite(c.lon));
+      const raw=d.results||[];
+      const st0=raw.filter(x=>x.status===0);
+      const noEv=st0.filter(x=>!GC_EVENT_TYPES.has(x.type));
+      const notMine=noEv.filter(x=>!(me&&x.owner&&x.owner.toLowerCase()===me));
+      const solvedOk=notMine.filter(x=>!(onlySolved&&x.type===8&&!x.corrected));
+      const all=solvedOk.map(gcResultToCache).filter(c=>Number.isFinite(c.lat)&&Number.isFinite(c.lon));
       // Schutz: nur Caches, die wirklich im Umkreis um den Suchort liegen
       caches=all.filter(c=>haversine(center,c)<=r*1.05+0.3);
+      gcDiag=`gemeldet ${d.total??"?"}, geliefert ${raw.length} (${d.pages??"?"} Seite(n)), aktiv ${st0.length}, ohne Events ${noEv.length}, ohne eigene ${notMine.length}, ohne ungelöste Mysterys ${solvedOk.length}, mit Koordinaten ${all.length}, im Umkreis ${r} km ${caches.length}`+
+        (raw[0]?` · erster: ${raw[0].code} bei ${(+raw[0].lat).toFixed(3)},${(+raw[0].lon).toFixed(3)} Status ${raw[0].status}`:"");
       outside=all.length-caches.length;
       if(!nearestN||caches.length>=nearestN)break;
     }
@@ -4505,7 +4506,7 @@ async function loadCachesFromGeocachingInner(){
         labInfo=lr.ok?` · ${lr.count} Lab-Stationen (${lr.adventures} Adventures)`:` · Labs: ${lr.message}`;
       }catch(e){labInfo=` · Labs nicht geladen (${e.message||e})`;}
     }
-    state.lastGcLoad={ok:true,center,count:caches.length,at:Date.now()};
+    state.lastGcLoad={ok:true,center,count:caches.length,diag:gcDiag,at:Date.now()};
     applyLoadedCaches(caches,status+labInfo);
     finishProgress(`${caches.length} Caches geladen${labInfo}.`);
     showToast(

@@ -109,12 +109,22 @@
         status(`Versuch ${attempt}: ${name}${extra} – ${pick.unfound} ungefundene Caches im Umkreis von ${PROBE_RADIUS_KM} km${fewFound&&pick.total?` (${Math.round(pick.foundShare*100)} % schon gefunden)`:""}. Suche Runden …`);
         setOrigin(pick.lat,pick.lon,`Zufall: ${name}${extra}`,true);
         state.lastRandomTarget={lat:pick.lat,lon:pick.lon};
-        state.randomLoadMax=300;state.lastGcLoad=null;
-        try{await loadCachesFromGeocaching();}
-        finally{state.randomLoadMax=null;}
-        const ld=state.lastGcLoad;
+        const loadOnce=async()=>{
+          state.randomLoadMax=300;state.lastGcLoad=null;
+          try{await loadCachesFromGeocaching();}
+          finally{state.randomLoadMax=null;}
+          return state.lastGcLoad;
+        };
+        let ld=await loadOnce();
+        if(ld&&ld.ok&&!ld.count){
+          // Kurz zuvor gab es dort Caches → vermutlich gebremst: 20 s warten, einmal neu laden
+          status(`${name}: geocaching.com lieferte nichts (${ld.diag||"?"}). Warte 20 s und versuche es erneut …`);
+          setProgress(50,"Warte 20 s auf geocaching.com …","Zufallsziel");
+          await new Promise(r=>setTimeout(r,20000));
+          ld=await loadOnce();
+        }
         if(!ld||!ld.ok||km(ld.center,pick)>0.2)throw new Error(`Caches am Zielort konnten nicht geladen werden${ld?.error?": "+ld.error.replace(/\.$/,""):""}. Abbruch, damit keine falschen Runden entstehen.`);
-        if(!ld.count)throw new Error("Von geocaching.com sind am Zielort keine Caches angekommen – Abbruch, um nicht nur Lab-Runden zu zeigen. Bitte in ein paar Minuten erneut würfeln.");
+        if(!ld.count)throw new Error(`Von geocaching.com sind am Zielort keine Caches angekommen (Kurzprüfung vorher: ${pick.total} Caches im 3-km-Umkreis). Diagnose: ${ld.diag||"keine"}. Abbruch, um nicht nur Lab-Runden zu zeigen.`);
         await search(true,"#randomResults");
         if(state.routes?.length){
           remember({...pick,name});
