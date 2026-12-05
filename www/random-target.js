@@ -35,18 +35,18 @@
       .filter(c=>c.driveMin!=null&&c.driveMin<=maxMin);
   }
 
+  // Eine Anfrage pro Kandidat (schont geocaching.com): die 50 nächsten Caches inkl. gefundener,
+  // daraus Anteil schon gefundener; ungefundene im 3-km-Umkreis hochgerechnet über die Gesamtzahl.
   async function probe(p){
-    const base=`/api/gc-search?lat=${p.lat}&lon=${p.lon}&radius=${PROBE_RADIUS_KM}&max=50`;
-    const open=await (await fetch(base+"&hideFound=1",{cache:"no-store"})).json();
-    if(!open.ok)throw new Error(open.message||"geocaching.com nicht erreichbar");
-    let all=open;
-    if($("#randomFewFound")?.checked!==false){
-      await new Promise(r=>setTimeout(r,600));
-      all=await (await fetch(base+"&hideFound=0",{cache:"no-store"})).json();
-    }
-    const unfound=open.total||0, total=Math.max(unfound,all.ok?(all.total||0):unfound);
-    const share=total?unfound/total:0;
-    return {...p,unfound,total,foundShare:total?1-share:0};
+    const d=await (await fetch(`/api/gc-search?lat=${p.lat}&lon=${p.lon}&radius=${PROBE_RADIUS_KM}&max=50&hideFound=0`,{cache:"no-store"})).json();
+    if(!d.ok)throw new Error(d.message||"geocaching.com nicht erreichbar");
+    const list=(d.results||[]).filter(r=>r.status===0);
+    const total=d.total||0;
+    if(total>0&&!list.length&&!(d.results||[]).length)throw new Error("geocaching.com liefert gerade keine Ergebnisse (zu viele Anfragen?). Bitte ein paar Minuten warten.");
+    const found=list.filter(r=>r.found).length;
+    const share=list.length?found/list.length:0;
+    const unfound=Math.round(total*(1-share));
+    return {...p,unfound,total,foundShare:share};
   }
 
   function pickWeighted(list,fewFound){
@@ -97,7 +97,7 @@
         for(const c of cands){
           setProgress(15+attempt*3,`Versuch ${attempt}: schaue bei geocaching.com, was es dort gibt …`,"Zufallsziel");
           try{probed.push(await probe(c));}catch(e){status("Prüfung fehlgeschlagen: "+(e.message||e));}
-          await new Promise(r=>setTimeout(r,500));
+          await new Promise(r=>setTimeout(r,1500));
         }
         const viable=probed.filter(c=>c.unfound>=minUnfound);
         const pick=pickWeighted(viable,fewFound);
@@ -109,7 +109,11 @@
         status(`Versuch ${attempt}: ${name}${extra} – ${pick.unfound} ungefundene Caches im Umkreis von ${PROBE_RADIUS_KM} km${fewFound&&pick.total?` (${Math.round(pick.foundShare*100)} % schon gefunden)`:""}. Suche Runden …`);
         setOrigin(pick.lat,pick.lon,`Zufall: ${name}${extra}`,true);
         state.lastRandomTarget={lat:pick.lat,lon:pick.lon};
-        try{await loadCachesFromGeocaching();}catch(e){}
+        state.randomLoadMax=300;
+        try{await loadCachesFromGeocaching();}
+        finally{state.randomLoadMax=null;}
+        const nonLab=state.caches.filter(c=>c.type!=="Lab"&&haversine(pick,c)<=15).length;
+        if(!nonLab)throw new Error("Von geocaching.com sind am Zielort keine Caches angekommen – Abbruch, um nicht nur Lab-Runden zu zeigen. Bitte in ein paar Minuten erneut würfeln.");
         await search(true,"#randomResults");
         if(state.routes?.length){
           remember({...pick,name});

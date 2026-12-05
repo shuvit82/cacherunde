@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.25.2";
+const APP_VERSION="0.25.3";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -4467,7 +4467,8 @@ async function loadCachesFromGeocachingInner(){
     for(const r of radii){
       usedRadius=r;
       setProgress(5,nearestN?`Suche die ${nearestN} nächsten Caches (Umkreis ${r} km) …`:`Suche Caches im Umkreis von ${r} km …`,"geocaching.com");
-      const res=await fetch(`/api/gc-search?lat=${center.lat}&lon=${center.lon}&radius=${r}&hideFound=1&max=${nearestN?600:1000}`,{cache:"no-store"});
+      const maxLoad=state.randomLoadMax||(nearestN?600:1000);
+      const res=await fetch(`/api/gc-search?lat=${center.lat}&lon=${center.lon}&radius=${r}&hideFound=1&max=${maxLoad}`,{cache:"no-store"});
       d=await res.json();
       if(!d.ok){
         if(d.loginRequired){
@@ -4476,6 +4477,9 @@ async function loadCachesFromGeocachingInner(){
           return;
         }
         throw new Error(d.message||"Suche fehlgeschlagen");
+      }
+      if((d.total||0)>0&&!(d.results||[]).length){
+        throw new Error(`geocaching.com meldet ${d.total} Caches, liefert aber keine Liste – vermutlich zu viele Anfragen in kurzer Zeit. Bitte ein paar Minuten warten.`);
       }
       const me=(d.user||"").toLowerCase();
       const all=(d.results||[])
