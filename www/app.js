@@ -3885,6 +3885,20 @@ async function optimizeTripCandidate(route,origin,tripOpts,idx,total){
       }
     }
 
+    // Caches direkt am Weg ergänzen (wie beim Echtrouting, seit 0.26.2 auch für Reisen)
+    let addedOnRoute=[];
+    try{
+      const stop=(routeOpts.stopTime||5)*60;
+      const secNow=(toFirst.duration||0)+(cacheReal.duration||0)+(fromLast.duration||0)+finalSeq.length*stop;
+      const col=await collectCachesOnRoute(parking,finalSeq,mergeGeometries(toFirst.geometry,cacheReal.geometry,fromLast.geometry),secNow,routeOpts,null);
+      if(col?.seq){
+        const secNew=(col.toFirst.duration||0)+(col.cacheReal.duration||0)+(col.fromLast.duration||0)+col.seq.length*stop;
+        if(secNew<=tripOpts.maxWalk*60*1.1){
+          finalSeq=col.seq;cacheReal=col.cacheReal;toFirst=col.toFirst;fromLast=col.fromLast;addedOnRoute=col.added.map(c=>c.id);
+        }
+      }
+    }catch(e){console.warn("Reise: Caches am Weg",e);}
+
     const geometry={type:"LineString",coordinates:mergeGeometries(toFirst.geometry,cacheReal.geometry,fromLast.geometry)};
     const walkingDistance=(toFirst.distance||0)+(cacheReal.distance||0)+(fromLast.distance||0);
     const walkingDuration=(toFirst.duration||0)+(cacheReal.duration||0)+(fromLast.duration||0);
@@ -3918,6 +3932,7 @@ async function optimizeTripCandidate(route,origin,tripOpts,idx,total){
       elevation,
       overlapRatio:overlapRatio(geometry.coordinates),
       returnMode,
+      addedOnRoute,
       checkedAt:new Date().toISOString(),
       tripOptimized:true
     };
@@ -4091,7 +4106,13 @@ async function planMultiDayTrip(){
     // Vorplanung rechnet mit Luftlinie: 20 % Puffer, damit echte Wege + Parkplatzweg in die Wanderzeit passen
     const opts={...baseOpts,start:{lat:base.lat,lon:base.lon,ele:null},radius,maxTime:Math.round(maxWalk*0.8),minCaches,maxRoutes:Math.max(30,days*8)};
     setProgress(40,"Baue Rundenkandidaten …","Mehrtagestour");
-    const candidates=buildRoutes(opts);
+    // Reserve: bei der Wegprüfung fällt gern ein Cache heraus – erst Kandidaten mit 2 Caches mehr versuchen
+    let candidates=minCaches>0?buildRoutes({...opts,minCaches:minCaches+2}):[];
+    if(candidates.length<days*2){
+      const more=buildRoutes(opts);
+      const seen=new Set(candidates.map(r=>[...routeCacheIds(r)].sort().join()));
+      candidates=[...candidates,...more.filter(r=>!seen.has([...routeCacheIds(r)].sort().join()))];
+    }
     if(!candidates.length){
       host.innerHTML=`<div class="card"><strong>Keine geeigneten Rundenkandidaten um ${base.name}.</strong>${diagnosticsHtml()}<p class="muted">Mehr Anfahrt, mehr Wanderzeit oder weniger Mindest-Caches zulassen.</p></div>`;
       failProgress("Keine Kandidaten.");return;
@@ -4203,7 +4224,7 @@ function renderTripPlan(routes,days,loaded=false){
       </div>
       <div class="trip-day-real"><strong>🅿 ${r.real?.parking?.name||"Startpunkt"}</strong><br>
         Doppelweg: ${Math.round((r.real?.overlapRatio||0)*100)} % · Rückweg: ${r.real?.returnMode==="alternativ"?"Alternative":"direkt"}<br>
-        Max. Cache→Cache: ${fmtMin((r.real?.maxCacheLegSec||0)/60)}${r.real?.removedCaches?.length?` · Auto-Reparatur: ${r.real.removedCaches.length} Cache(s) entfernt`:""}
+        Max. Cache→Cache: ${fmtMin((r.real?.maxCacheLegSec||0)/60)}${r.real?.addedOnRoute?.length?` · ✚ ${r.real.addedOnRoute.length} am Weg ergänzt`:""}${r.real?.removedCaches?.length?` · Auto-Reparatur: ${r.real.removedCaches.length} Cache(s) entfernt`:""}
       </div>
       <div class="trip-day-actions">
         <button class="ghost map">Karte</button>
