@@ -71,7 +71,9 @@
     const mode=$("#randomMode")?.value||"radius";
     const val=Math.max(5,+($("#randomValue")?.value||40));
     const minKm=Math.max(0,+($("#randomMin")?.value||0));
-    const maxKm=mode==="drive"?Math.max(minKm+3,val/60*75):Math.max(minKm+3,val);
+    // Autofahrt: Luftlinie ≈ 55 km/h Fahrt; wird bei leeren Runden schrittweise verkleinert
+    let maxKm=mode==="drive"?Math.max(minKm+3,val/60*55):Math.max(minKm+3,val);
+    let emptyRounds=0;
     const fewFound=$("#randomFewFound")?.checked!==false;
     const minUnfound=Math.max(4,(getOpts(true).minCaches||0)+1);
     const tried=[];
@@ -81,7 +83,8 @@
       for(let attempt=1;attempt<=MAX_ATTEMPTS;attempt++){
         setProgress(5+attempt*3,`Versuch ${attempt}/${MAX_ATTEMPTS}: würfle Orte …`,"Zufallsziel");
         let cands=[];
-        for(let i=0;i<CANDIDATES*4&&cands.length<CANDIDATES;i++){
+        const want=mode==="drive"?CANDIDATES*2:CANDIDATES;
+        for(let i=0;i<want*4&&cands.length<want;i++){
           const p=randomPoint(home,minKm,maxKm);
           if(tried.some(t=>km(t,p)<4))continue;
           if(recent.some(h=>km(h,p)<3))continue;
@@ -92,7 +95,15 @@
           cands=await driveFilter(home,cands,val);
         }
         cands=cands.slice(0,PROBES);
-        if(!cands.length){status(`Versuch ${attempt}: kein erreichbarer Ort gewürfelt – neuer Versuch.`);continue;}
+        if(!cands.length){
+          // Leere Runde zählt nicht als Versuch (höchstens 6-mal), Umkreis etwas verkleinern
+          if(++emptyRounds<=6){
+            maxKm=Math.max(minKm+3,maxKm*0.82);
+            status(`Kein Ort innerhalb von ${val} min erreichbar gewürfelt – würfle näher (bis ${maxKm.toFixed(0)} km Luftlinie) …`);
+            attempt--;await new Promise(r=>setTimeout(r,400));continue;
+          }
+          status(`Versuch ${attempt}: kein erreichbarer Ort gewürfelt – neuer Versuch.`);continue;
+        }
         const probed=[];
         for(const c of cands){
           setProgress(15+attempt*3,`Versuch ${attempt}: schaue bei geocaching.com, was es dort gibt …`,"Zufallsziel");
