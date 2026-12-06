@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.26.1";
+const APP_VERSION="0.26.2";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -3835,7 +3835,7 @@ async function optimizeTripCandidate(route,origin,tripOpts,idx,total){
     const repaired=await routeAndRepairSequence(seq,routeOpts,null);
     let finalSeq=repaired.seq;
     let cacheReal=repaired.result;
-    if(!finalSeq?.length || !cacheReal)return null;
+    if(!finalSeq?.length || !cacheReal){(state.tripRejects=state.tripRejects||[]).push({kind:"route"});return null;}
 
     let parking=null,parkings=[];
     try{
@@ -3893,9 +3893,10 @@ async function optimizeTripCandidate(route,origin,tripOpts,idx,total){
     let drive=null;
     try{drive=await carRoute(origin,parking);}catch(e){}
 
-    if(drive && drive.duration>tripOpts.maxDrive*60)return null;
-    if(totalDuration>tripOpts.maxWalk*60*1.05)return null;
-    if(finalSeq.length<tripOpts.minCaches)return null;
+    const reject=why=>{(state.tripRejects=state.tripRejects||[]).push(why);return null;};
+    if(drive && drive.duration>tripOpts.maxDrive*60)return reject({kind:"drive",val:drive.duration/60});
+    if(totalDuration>tripOpts.maxWalk*60*1.1)return reject({kind:"walk",val:totalDuration/60});
+    if(finalSeq.length<tripOpts.minCaches)return reject({kind:"caches",val:finalSeq.length});
 
     let elevation=null;
     try{elevation=await fetchElevationForGeometry(geometry.coordinates);}catch(e){}
@@ -3932,6 +3933,7 @@ async function optimizeTripCandidate(route,origin,tripOpts,idx,total){
     return route;
   }catch(e){
     console.warn("Trip candidate failed",e);
+    (state.tripRejects=state.tripRejects||[]).push({kind:"error",msg:e.message||String(e)});
     return null;
   }
 }
@@ -4086,7 +4088,8 @@ async function planMultiDayTrip(){
 
     // 3) Kandidaten mit den Einstellungen aus „Heute“
     const baseOpts=getOpts(true);
-    const opts={...baseOpts,start:{lat:base.lat,lon:base.lon,ele:null},radius,maxTime:maxWalk,minCaches,maxRoutes:Math.max(24,days*6)};
+    // Vorplanung rechnet mit Luftlinie: 20 % Puffer, damit echte Wege + Parkplatzweg in die Wanderzeit passen
+    const opts={...baseOpts,start:{lat:base.lat,lon:base.lon,ele:null},radius,maxTime:Math.round(maxWalk*0.8),minCaches,maxRoutes:Math.max(30,days*8)};
     setProgress(40,"Baue Rundenkandidaten …","Mehrtagestour");
     const candidates=buildRoutes(opts);
     if(!candidates.length){
@@ -4102,7 +4105,8 @@ async function planMultiDayTrip(){
       if(priority==="hike")sc-=(r.stats.km||0);
       return sc;
     };
-    const maxChecks=Math.min(candidates.length,days*depthFactor+2);
+    const maxChecks=Math.min(candidates.length,days*(depthFactor+1)+3);
+    state.tripRejects=[];
     const tripOpts={maxWalk,maxDrive,minCaches,radius,priority,baseOpts};
     const reserved=new Set(),accepted=[],spares=[];
     let remaining=[...candidates],checks=0;
@@ -4128,9 +4132,10 @@ async function planMultiDayTrip(){
     state.tripReservedIds=null;
 
     if(!accepted.length){
-      host.innerHTML='<div class="card"><strong>Keine real geprüfte Tagesrunde erfüllt die Vorgaben.</strong><p class="muted">Echte Fahrzeit, Wanderzeit oder Mindestzahl Caches lagen bei allen geprüften Kandidaten außerhalb deiner Grenzen. Mehr Anfahrt/Wanderzeit zulassen oder „Gründlich“ wählen.</p></div>';
+      host.innerHTML=`<div class="card"><strong>Keine real geprüfte Tagesrunde erfüllt die Vorgaben.</strong><p>${tripRejectSummary(checks,maxDrive,maxWalk,minCaches)}</p></div>`;
       failProgress("Keine Tagesrunde bestand die reale Prüfung.");return;
     }
+    state.tripRejectInfo=accepted.length<days?tripRejectSummary(checks,maxDrive,maxWalk,minCaches):"";
     setProgress(90,"Ermittle Ortsnamen …","Mehrtagestour");
     await enrichRouteNames([...accepted,...spares]);
     state.tripCandidatePool=[...accepted,...spares];
@@ -4143,6 +4148,23 @@ async function planMultiDayTrip(){
     note("Mehrtagestour fehlgeschlagen: "+(e.message||e));
     failProgress(e.message||"Mehrtagestour fehlgeschlagen");
   }
+}
+
+/* Warum Kandidaten bei der echten Prüfung durchfielen – mit Hinweis, welche Grenze man lockern sollte */
+function tripRejectSummary(checked,maxDrive,maxWalk,minCaches){
+  const r=state.tripRejects||[];
+  const by=k=>r.filter(x=>x.kind===k);
+  const avg=a=>a.reduce((s,x)=>s+(x.val||0),0)/Math.max(1,a.length);
+  const parts=[];
+  const w=by("walk"),d=by("drive"),c=by("caches"),e=[...by("route"),...by("error")];
+  if(w.length)parts.push(`${w.length}× Wanderzeit zu lang (Ø ${fmtMin(avg(w))} statt max. ${fmtMin(maxWalk)})`);
+  if(d.length)parts.push(`${d.length}× Anfahrt zu lang (Ø ${Math.round(avg(d))} statt max. ${maxDrive} min)`);
+  if(c.length)parts.push(`${c.length}× zu wenige Caches nach der Wegprüfung (Ø ${avg(c).toFixed(1)} statt mind. ${minCaches})`);
+  if(e.length)parts.push(`${e.length}× Routing fehlgeschlagen`);
+  const tip=w.length>=Math.max(d.length,c.length)&&w.length?"Mehr Wanderzeit pro Tag zulassen."
+    :d.length>=c.length&&d.length?"Mehr Anfahrt zulassen oder eine Unterkunft näher an den Caches wählen."
+    :c.length?"Mindestzahl Caches senken.":"„Gründlich“ wählen, um mehr Kandidaten zu prüfen.";
+  return `${checked} Kandidat(en) geprüft${parts.length?": "+parts.join(", "):""}. ${tip}`;
 }
 
 function renderTripPlan(routes,days,loaded=false){
@@ -4197,7 +4219,7 @@ function renderTripPlan(routes,days,loaded=false){
   });
 
   if(routes.length<days){
-    host.insertAdjacentHTML("beforeend",`<div class="card"><strong>Nur ${routes.length} unterschiedliche Tage erfüllen die realen Vorgaben.</strong><p class="muted">Weitere geprüfte Kandidaten überschneiden sich zu stark oder liegen außerhalb der Fahr-/Wanderzeit.</p></div>`);
+    host.insertAdjacentHTML("beforeend",`<div class="card"><strong>Nur ${routes.length} von ${days} Tagen gefunden.</strong><p class="muted">${state.tripRejectInfo||"Weitere Kandidaten hätten Caches mit anderen Tagen geteilt oder lagen außerhalb der Fahr-/Wanderzeit."}</p></div>`);
   }
 }
 
