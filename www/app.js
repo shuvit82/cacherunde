@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.26.4";
+const APP_VERSION="0.26.5";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -319,15 +319,17 @@ function makeRouteFromSeed(seed,component,graph,opts,variant=0){
    betrachtet (zu Fuß: mit festem Start/Ziel) und mit 2-opt (Abschnitte umdrehen) und Or-opt
    (einzelne Caches versetzen) gekürzt. Kein Abschnitt zwischen zwei Caches wird dabei länger als
    der erlaubte Cache-Abstand bzw. der bisher längste Abschnitt. */
-function improveOrder(path,opts){
+function improveOrder(path,opts,distFn=null,anchorPoint=null){
   if(!path||path.length<3)return path;
-  const anchor=isWalkFromStart(opts)&&Number.isFinite(opts?.start?.lat)?{lat:opts.start.lat,lon:opts.start.lon,__anchor:true}:null;
+  const anchor=anchorPoint?{...anchorPoint,__anchor:true}
+    :(isWalkFromStart(opts)&&Number.isFinite(opts?.start?.lat)?{lat:opts.start.lat,lon:opts.start.lon,__anchor:true}:null);
   let o=anchor?[anchor,...path]:[...path];
   const n=o.length;
   if(n<4)return path;
   const D=new Map();
-  const d=(a,b)=>{const k=a===b?0:null;if(k===0)return 0;const key=(a.id||"A")+"|"+(b.id||"A");if(!D.has(key))D.set(key,haversine(a,b));return D.get(key);};
-  const gapKm=Math.max(0.3,(opts?.maxGap||15)/60*(opts?.speed||4.5)/1.25);
+  const d=(a,b)=>{if(a===b)return 0;const key=(a.id||"A")+"|"+(b.id||"A");if(!D.has(key))D.set(key,distFn?distFn(a,b):haversine(a,b));return D.get(key);};
+  const gapKm=distFn?Math.max(0.3,(opts?.maxGap||15)/60*(opts?.speed||4.5))
+    :Math.max(0.3,(opts?.maxGap||15)/60*(opts?.speed||4.5)/1.25);
   const internal=(a,b)=>!(a.__anchor||b.__anchor);
   const maxLeg=ord=>{let m=0;for(let i=0;i<ord.length;i++){const a=ord[i],b=ord[(i+1)%ord.length];if(internal(a,b))m=Math.max(m,d(a,b));}return m;};
   const tour=ord=>{let t=0;for(let i=0;i<ord.length;i++)t+=d(ord[i],ord[(i+1)%ord.length]);return t;};
@@ -1512,6 +1514,32 @@ async function applyManualParking(route,lat,lon,lockSequence=false){
   }
 }
 
+/* Reihenfolge mit echten Gehstrecken (seit 0.26.5): eine Matrix-Anfrage beim Fußrouting für
+   Parkplatz/Start + alle Caches, dann 2-opt/Or-opt mit festem Parkplatz. Gibt null zurück,
+   wenn keine bessere Reihenfolge gefunden wurde. */
+async function reorderByWalkingMatrix(parking,seq,opts){
+  const pts=[parking,...seq];
+  const coords=pts.map(p=>`${(+p.lon).toFixed(6)},${(+p.lat).toFixed(6)}`).join(";");
+  const r=await fetch(`/api/foot-table?coords=${encodeURIComponent(coords)}`,{cache:"no-store"});
+  if(!r.ok)return null;
+  const m=await r.json();
+  const dist=m.distances||null, dur=m.durations||null;
+  const M=dist||dur;
+  if(!M||M.length!==pts.length)return null;
+  const idx=new Map(pts.map((p,i)=>[p===parking?"__P":p.id,i]));
+  const key=p=>p.__anchor?"__P":p.id;
+  // Strecke in km (aus Metern bzw. aus Sekunden über das Gehtempo)
+  const toKm=v=>dist?v/1000:v/3600*(opts.speed||4.5);
+  const distFn=(a,b)=>{
+    const i=idx.get(key(a)),j=idx.get(key(b));
+    const v=(i==null||j==null)?null:M[i][j];
+    return v==null?haversine(a,b)*1.6:toKm(v);
+  };
+  const before=seq.map(c=>c.id).join("|");
+  const out=improveOrder(seq,opts,distFn,{lat:parking.lat,lon:parking.lon});
+  return out.map(c=>c.id).join("|")===before?null:out;
+}
+
 /* ---------- Caches am Weg einsammeln (seit 0.22.2) ----------
    Die Vorplanung wählt eine Cachekette nach Luftlinie; der Rückweg zum Parkplatz und die echten
    Wege kommen erst beim Echtrouting dazu. Geeignete Caches, die direkt an diesem Weg liegen,
@@ -1751,6 +1779,32 @@ async function refineRoute(route,button){
           }
         }
       }catch(e){console.warn("Caches am Weg:",e);collected={error:e.message||String(e)};}
+    }
+
+    routingStage="Reihenfolge optimieren";
+    if(!lockedIds.length && !parkingOrderLocked && !route.manualSelectionLocked && finalSeq.length>=3 && finalSeq.length<=45){
+      setProgress(63,"Optimiere die Reihenfolge mit echten Gehstrecken …","Echtroute");
+      try{
+        const better=await reorderByWalkingMatrix(parking,finalSeq,opts);
+        if(better){
+          const curSec=(toFirst.duration||0)+(cacheReal.duration||0)+(fromLast.duration||0);
+          const nToFirst=await connectorRoute(parking,better[0]);
+          await sleep(ROUTER_DELAY_MS);
+          const nCache=await footRouteSequence(better);
+          await sleep(ROUTER_DELAY_MS);
+          const nFromLast=await connectorRoute(better[better.length-1],parking);
+          const newSec=(nToFirst.duration||0)+(nCache.duration||0)+(nFromLast.duration||0);
+          const gapOk=!(nCache.legDurations||[]).some(d=>d>opts.maxGap*60)||violations>0;
+          if(newSec<curSec*0.995&&gapOk){
+            const savedMin=(curSec-newSec)/60;
+            finalSeq=better;cacheReal=nCache;toFirst=nToFirst;fromLast=nFromLast;
+            maxCacheLegSec=Math.max(0,...(cacheReal.legDurations||[]));
+            violations=(cacheReal.legDurations||[]).filter(d=>d>opts.maxGap*60).length;
+            route.reorderSavedMin=savedMin;
+            if(status)status.textContent=`Reihenfolge verbessert: ${Math.round(savedMin)} min kürzer.`;
+          }
+        }
+      }catch(e){console.warn("Reihenfolge (Gehstrecken):",e);}
     }
 
     routingStage="Anfahrt berechnen";

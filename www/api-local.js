@@ -11,7 +11,7 @@
 (function(){
   "use strict";
 
-  const VERSION="0.26.4";
+  const VERSION="0.26.5";
   const TILE_CACHE="cacherunde-tiles";
   const nativeFetch=window.fetch.bind(window);
 
@@ -251,6 +251,14 @@
       const coords=q.get("coords");
       if(!coords)return text("coords fehlt",400);
       return passThrough(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=false`);
+    },
+
+    // Gehstrecken zwischen allen Punkten (Matrix) für die Optimierung der Cache-Reihenfolge
+    async "/api/foot-table"(q){
+      const coords=q.get("coords");
+      if(!coords)return text("coords fehlt",400);
+      if(coords.split(";").length>60)return text("zu viele Punkte",400);
+      return passThrough(`https://routing.openstreetmap.de/routed-foot/table/v1/driving/${coords}?annotations=distance,duration`,30000);
     },
 
     // Fahrzeiten vom ersten Punkt zu allen weiteren in einer Anfrage (Zufallsziel)
