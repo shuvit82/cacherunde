@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.26.2";
+const APP_VERSION="0.26.3";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -308,9 +308,63 @@ function makeRouteFromSeed(seed,component,graph,opts,variant=0){
 
   if(path.length<2)return null;
 
-  const stats=routeStats(path,opts);
+  const ordered=improveOrder(path,opts);
+  const stats=routeStats(ordered,opts);
   if(stats.totalMin>opts.maxTime*1.03)return null;
-  return path;
+  return ordered;
+}
+
+/* Reihenfolge verbessern (seit 0.26.3): Die Kette entsteht Schritt für Schritt „zum nächsten Nachbarn“
+   und ist dadurch oft unnötig lang, gerade als Rundweg. Hier wird die Runde als geschlossener Kreis
+   betrachtet (zu Fuß: mit festem Start/Ziel) und mit 2-opt (Abschnitte umdrehen) und Or-opt
+   (einzelne Caches versetzen) gekürzt. Kein Abschnitt zwischen zwei Caches wird dabei länger als
+   der erlaubte Cache-Abstand bzw. der bisher längste Abschnitt. */
+function improveOrder(path,opts){
+  if(!path||path.length<3)return path;
+  const anchor=isWalkFromStart(opts)&&Number.isFinite(opts?.start?.lat)?{lat:opts.start.lat,lon:opts.start.lon,__anchor:true}:null;
+  let o=anchor?[anchor,...path]:[...path];
+  const n=o.length;
+  if(n<4)return path;
+  const D=new Map();
+  const d=(a,b)=>{const k=a===b?0:null;if(k===0)return 0;const key=(a.id||"A")+"|"+(b.id||"A");if(!D.has(key))D.set(key,haversine(a,b));return D.get(key);};
+  const gapKm=Math.max(0.3,(opts?.maxGap||15)/60*(opts?.speed||4.5)/1.25);
+  const internal=(a,b)=>!(a.__anchor||b.__anchor);
+  const maxLeg=ord=>{let m=0;for(let i=0;i<ord.length;i++){const a=ord[i],b=ord[(i+1)%ord.length];if(internal(a,b))m=Math.max(m,d(a,b));}return m;};
+  const tour=ord=>{let t=0;for(let i=0;i<ord.length;i++)t+=d(ord[i],ord[(i+1)%ord.length]);return t;};
+  const limit=Math.max(maxLeg(o),gapKm);
+  let improved=true,rounds=0;
+  while(improved&&rounds++<60){
+    improved=false;
+    // 2-opt (Index 0 bleibt fest – bei „zu Fuß“ ist das der Startpunkt)
+    for(let i=1;i<n-1&&!improved;i++){
+      for(let k=i+1;k<n;k++){
+        const a=o[i-1],b=o[i],c=o[k],e=o[(k+1)%n];
+        if(e===a)continue;
+        const delta=d(a,c)+d(b,e)-d(a,b)-d(c,e);
+        if(delta<-1e-4){
+          const cand=[...o.slice(0,i),...o.slice(i,k+1).reverse(),...o.slice(k+1)];
+          if(maxLeg(cand)<=limit+1e-6){o=cand;improved=true;break;}
+        }
+      }
+    }
+    if(improved)continue;
+    // Or-opt: einen Cache an eine bessere Stelle versetzen
+    const base=tour(o);
+    for(let j=1;j<n&&!improved;j++){
+      const node=o[j];
+      const rest=[...o.slice(0,j),...o.slice(j+1)];
+      for(let p=1;p<=rest.length;p++){
+        if(p===j)continue;
+        const cand=[...rest.slice(0,p),node,...rest.slice(p)];
+        if(tour(cand)<base-1e-4&&maxLeg(cand)<=limit+1e-6){o=cand;improved=true;break;}
+      }
+    }
+  }
+  if(anchor)return o.slice(1);
+  // Ohne festen Start: Kreis am längsten Abschnitt öffnen (Parkplatz wird später passend gewählt)
+  let cut=0,longest=-1;
+  for(let i=0;i<o.length;i++){const l=d(o[i],o[(i+1)%o.length]);if(l>longest){longest=l;cut=i;}}
+  return [...o.slice(cut+1),...o.slice(0,cut+1)];
 }
 
 /* Zu-Fuß-Modus (seit 0.17.0): kein Parkplatz, Runde beginnt und endet am Ausgangspunkt. */

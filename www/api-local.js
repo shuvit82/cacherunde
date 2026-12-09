@@ -11,7 +11,7 @@
 (function(){
   "use strict";
 
-  const VERSION="0.26.2";
+  const VERSION="0.26.3";
   const TILE_CACHE="cacherunde-tiles";
   const nativeFetch=window.fetch.bind(window);
 
