@@ -4,7 +4,7 @@ const OVERPASS="/api/overpass";
 const ELEVATION="/api/elevation";
 const LANDCOVER="/api/landcover";
 const ROUTER_DELAY_MS=1100;
-const APP_VERSION="0.26.3";
+const APP_VERSION="0.26.4";
 const DATA_VERSION=1;
 const DEFAULT_APP_SETTINGS={
   radius:10,
@@ -1410,6 +1410,13 @@ function gpxTextForRoute(r){
     : "";
   return `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="CacheRunde ${APP_VERSION}" xmlns="http://www.topografix.com/GPX/1/1">${park}${wp}<trk><name>${esc(r.displayName||r.name)}</name><trkseg>${trk}</trkseg></trk></gpx>`;
 }
+/* GPX direkt von der Kartenseite (seit 0.26.4): die gerade angezeigte Route */
+window.cacheRundeExportMapGpx=()=>{
+  const r=state.mapShownRoute;
+  if(!r){showToast("Keine Route auf der Karte.","warn",4000);return;}
+  shareRouteGPX(r);
+};
+
 /* Capacitor-Plugin ohne Bundler holen (gleiches Muster wie offline-map.js) */
 try{const st=document.getElementById("appSubtitle");if(st)st.textContent=`Version ${APP_VERSION} · Echtrouting`;}catch(e){}
 
@@ -2370,7 +2377,9 @@ function showRouteOnMap(r){
   const elevationBlock=r.real?.elevation
     ? `<div style="width:100%;margin-top:8px"><div class="pill real-badge">Höhenprofil verfügbar</div>${elevationSvg(r.real.elevation)}</div>`
     : `<div style="width:100%;margin-top:8px"><span class="pill warn-badge">Noch kein echtes Höhenprofil</span></div>`;
-  $("#mapInfo").innerHTML=`<div style="width:100%"><strong>${escapeHtml(r.displayName||r.name)} · ${mode}</strong><br><span>${r.stats.km.toFixed(1)} km · ${fmtMin(r.stats.totalMin)} · ${r.stats.cacheCount} Caches · ↑ ${Math.round(r.stats.gain)} m · ↓ ${Math.round(r.stats.loss)} m</span><div class="rule-explain"><strong>Cache-Abstandsregel:</strong> ${getOpts(false).maxGap} Minuten gelten nur zwischen zwei aufeinanderfolgenden Caches. Parkplatz→erster Cache und letzter Cache→Parkplatz sind davon ausgenommen. Geeignete Caches, die höchstens 60 m neben dem berechneten Weg liegen (auch auf dem Rückweg), werden automatisch ergänzt, solange die Maximalzeit reicht. Manuell bearbeitete Routen können die Regel auf Wunsch übersteuern.</div>${routeChangeHtml(r)}${routeHealthHtml(r)}${elevationBlock}${routeSequenceHtml(r,seq)}</div>`;
+  state.mapShownRoute=r;
+  const gpxBtn=`<div class="map-route-actions"><button class="${r.real?"primary":"ghost"}" onclick="window.cacheRundeExportMapGpx()">⬇ ${r.real?"GPX der Echtroute speichern":"GPX (Vorplanung) speichern"}</button>${r.real?"":`<span class="muted">Für Wege und Parkplatz erst „Echtroute“ berechnen.</span>`}</div>`;
+  $("#mapInfo").innerHTML=`<div style="width:100%"><strong>${escapeHtml(r.displayName||r.name)} · ${mode}</strong><br><span>${r.stats.km.toFixed(1)} km · ${fmtMin(r.stats.totalMin)} · ${r.stats.cacheCount} Caches · ↑ ${Math.round(r.stats.gain)} m · ↓ ${Math.round(r.stats.loss)} m</span>${gpxBtn}<div class="rule-explain"><strong>Cache-Abstandsregel:</strong> ${getOpts(false).maxGap} Minuten gelten nur zwischen zwei aufeinanderfolgenden Caches. Parkplatz→erster Cache und letzter Cache→Parkplatz sind davon ausgenommen. Geeignete Caches, die höchstens 60 m neben dem berechneten Weg liegen (auch auf dem Rückweg), werden automatisch ergänzt, solange die Maximalzeit reicht. Manuell bearbeitete Routen können die Regel auf Wunsch übersteuern.</div>${routeChangeHtml(r)}${routeHealthHtml(r)}${elevationBlock}${routeSequenceHtml(r,seq)}</div>`;
   refreshCacheLayer();
   switchTab("karte");
 }
